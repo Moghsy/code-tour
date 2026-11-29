@@ -2893,9 +2893,22 @@ function M.setup(opts)
     end
   end, { nargs = "?", force = true })
   local group = vim.api.nvim_create_augroup("CodeTour", { clear = true })
+  local CHANGE_DEBOUNCE_MS, changes = 300, 0
+  local function refresh_saved()
+    changes = changes + 1 -- drops a pending debounced run
+    if not s.saved then
+      return
+    end
+    saved.revalidate(s)
+    warn_stale()
+    local active = current()
+    if active and s.win and vim.api.nvim_win_is_valid(s.win) and vim.api.nvim_win_get_buf(s.win) == active.buf then
+      render(false)
+    end
+  end
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufEnter" }, {
     group = group,
-    callback = function()
+    callback = function(args)
       if s.ast and not s.saved then
         -- a snippet whose source changed withholds its notes until the tour is rebuilt
         M._ast.refresh()
@@ -2905,11 +2918,17 @@ function M.setup(opts)
         end
       end
       if s.saved then
-        saved.revalidate(s)
-        warn_stale()
-        local active = current()
-        if active and s.win and vim.api.nvim_win_is_valid(s.win) and vim.api.nvim_win_get_buf(s.win) == active.buf then
-          render(false)
+        -- Revalidating an edited file takes long enough to stall typing, so changes wait for a pause.
+        if args.event == "BufEnter" then
+          refresh_saved()
+        else
+          changes = changes + 1
+          local latest = changes
+          vim.defer_fn(function()
+            if latest == changes then
+              refresh_saved()
+            end
+          end, CHANGE_DEBOUNCE_MS)
         end
       end
     end,

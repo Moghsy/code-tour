@@ -81,6 +81,16 @@ function M.text(buf, r)
   end
   return table.concat(vim.api.nvim_buf_get_text(buf, r.start[1], r.start[2], row, col, {}), "\n") .. suffix
 end
+-- Serializing a parser's description is slow and a loaded language cannot change, so its tag is
+-- computed once.
+local parser_tags = {}
+local function parser_tag(language)
+  if not parser_tags[language] then
+    local ok, inspection = pcall(vim.treesitter.language.inspect, language)
+    parser_tags[language] = ok and digest(stable(inspection)) or nil
+  end
+  return parser_tags[language]
+end
 function M.snapshot(buf)
   if not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then
     return nil, { code = "buffer", reason = "Source buffer is closed or unloaded" }
@@ -91,8 +101,7 @@ function M.snapshot(buf)
     local ft = vim.filetype.match({ buf = buf })
     language = ft and (vim.treesitter.language.get_lang(ft) or ft)
   end
-  local ok, inspection = pcall(vim.treesitter.language.inspect, language or "")
-  local tag = ok and digest(stable(inspection)) or nil
+  local tag = parser_tag(language or "")
   local old = cache[buf]
   if old and old.tick == tick and old.language == language and old.parser_tag == tag then
     return old
@@ -321,11 +330,7 @@ end
 local function issue(code, reason)
   return nil, { code = code, reason = reason }
 end
-function M.locate(buf, locator)
-  local snap, err = M.snapshot(buf)
-  if not snap then
-    return nil, err
-  end
+local function relocate(buf, snap, locator)
   if snap.file_digest == locator.file_digest then
     return M.capture(buf, locator.range)
   end
@@ -431,5 +436,24 @@ function M.locate(buf, locator)
     return issue("missing", "Source deleted or anchors unusable; reassociate source")
   end
   return M.capture(buf, { start = snap.leaves[pair[1]].range.start, ["end"] = snap.leaves[pair[2]].range["end"] })
+end
+-- Saved tours relocate every box on each redraw, so a result is kept with the snapshot it came
+-- from, keyed by the locator's contents: callers pass a fresh table each time. A rename leaves the
+-- changedtick alone, hence the path check.
+function M.locate(buf, locator)
+  local snap, err = M.snapshot(buf)
+  if not snap then
+    return nil, err
+  end
+  snap.located = snap.located or {}
+  local path = vim.api.nvim_buf_get_name(buf)
+  local key = stable(locator)
+  local hit = snap.located[key]
+  if not hit or hit.path ~= path then
+    local capture, reason = relocate(buf, snap, locator)
+    hit = { path = path, capture = capture, reason = reason }
+    snap.located[key] = hit
+  end
+  return vim.deepcopy(hit.capture), vim.deepcopy(hit.reason)
 end
 return M

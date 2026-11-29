@@ -90,6 +90,12 @@ local function run()
   vim.api.nvim_exec_autocmds("BufEnter", {})
   check(not vim.uv.fs_stat(stale_path), "Report is removed once nothing is stale")
   check(not table.concat(vim.fn.glob(library.directory() .. "/*.json", false, true), ""):find("stale", 1, true), "Library still has no sidecars")
+  -- Edits are revalidated once they pause, not on every change.
+  vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "  local z = y * 5" })
+  vim.api.nvim_exec_autocmds("TextChangedI", {})
+  vim.api.nvim_exec_autocmds("TextChanged", {})
+  check(not vim.uv.fs_stat(stale_path), "A change does not revalidate immediately")
+  check(vim.wait(3000, function() return vim.uv.fs_stat(stale_path) ~= nil end, 20), "A pause in changes revalidates")
 end
 local ok, err = pcall(run)
 vim.fn.delete(root, "rf")

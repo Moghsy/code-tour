@@ -119,6 +119,22 @@ if available("javascript") then
   set(buf, "function f() {\n return\n 1;\n}")
   check(not source.matches(before.evidence, capture(buf, 2, 3)), "JavaScript semantic newline remains meaningful")
 end
+do
+  -- locate is cached per snapshot: an edit or rename must show, and callers own their results.
+  local buf = buffer("no_such_language", "first\nsecond")
+  local locator = capture(buf, 2, 2).locator
+  local once = assert(source.locate(buf, locator))
+  once.text, once.locator.file_digest = "mutated", "mutated"
+  local again = assert(source.locate(buf, vim.deepcopy(locator)))
+  check(again.text == "second" and again.locator.file_digest ~= "mutated", "Cached location is returned as a copy")
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname())
+  local renamed = assert(source.locate(buf, locator))
+  check(renamed.path == vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), "Rename is not served from the cache")
+  set(buf, "changed")
+  check(source.locate(buf, locator) == nil, "Edit is not served from the cache")
+  local missed, reason = source.locate(buf, locator)
+  check(missed == nil and reason.code == "unsupported", "Cached failure keeps its reason")
+end
 local unsupported = buffer("no_such_language", "some code")
 local raw = capture(unsupported, 1, 1)
 check(raw.evidence.status == "unverified", "Unsupported parser is explicit")

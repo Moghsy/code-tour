@@ -376,6 +376,36 @@ local function run()
     not available_note and not hidden:find("Fresh opaque prose", 1, true),
     "Closed source never exposes a cached note"
   )
+  -- An AST tour rates its optional calls too; such a call has a level but is not `next`.
+  vim.fn.writefile(original, root .. "/app/optional.lua")
+  tour.show({
+    {
+      file = "optional.lua",
+      start = 1,
+      ["end"] = 5,
+      note = "Main",
+      calls = {
+        {
+          file = root .. "/helpers/helper.lua",
+          start = 1,
+          ["end"] = 3,
+          note = "Optional helper",
+          ast = true,
+          level = 2,
+          callsite = { start = 2, ["end"] = 2, start_col = 12, end_col = 18, symbol = "helper" },
+        },
+      },
+    },
+  }, { root = root .. "/app" })
+  local optional = tour.save_saved()
+  local optional_call = library.read(optional.id).stops[1].overview.calls[1]
+  check(optional_call.level == 2 and not optional_call.next, "Optional call keeps its level when saved")
+  tour.open_saved(optional.id)
+  check(state().stops[2].level == 2 and not state().stops[2].next, "Optional call level survives reopening")
+  check(library.read(tour.save_saved().id).stops[1].overview.calls[1].level == 2, "A reopened tour saves again")
+  local rooted = library.read(optional.id)
+  rooted.stops[1].level = 1
+  check(not pcall(library.write, rooted), "A root snippet still cannot be rated without being next")
   tour.stop()
 end
 local ok, err = xpcall(run, debug.traceback)

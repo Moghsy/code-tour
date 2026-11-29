@@ -191,7 +191,8 @@ function M.validate(record)
     check(text(v.title) and repos[v.repo] and M.relative(v.file), "Invalid stop source/title")
     check(nested or (v.callsite == nil and v.next == nil), "Root cannot have caller navigation")
     check(v.next == nil or type(v.next) == "boolean", "Invalid next relationship")
-    check(v.level == nil or (type(v.level) == "number" and v.level >= 0 and v.level % 1 == 0 and v.next), "Invalid level")
+    -- AST tours also rate optional calls, so any call may have a level; a root only when it is next.
+    check(v.level == nil or (type(v.level) == "number" and v.level >= 0 and v.level % 1 == 0 and (v.next or nested)), "Invalid level")
     check(not v.next or v.level ~= nil, "A next call needs a level")
     if v.next then
       check(v.callsite ~= nil, "Next relationship needs a caller locator")

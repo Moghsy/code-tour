@@ -5,14 +5,18 @@ local M = {}
 
 local function fill_help(command)
   return table.concat({
-    "Fill (Markdown on stdin, one section per box; the first paragraph is the gist, the rest the body):",
+    "Fill (Markdown on stdin, one section per box; the first paragraph is the gist, the rest the body).",
+    "Batch the writes: send every box listed here in ONE command, not one command per snippet. A heading names",
+    "its snippet and box; <n> is any of those snippets. One unknown heading rejects the whole batch.",
     "  " .. command .. " <<'EOF'",
-    "  ## overview",
+    "  ## n1 overview",
     "  …",
-    "  ## r2",
+    "  ## n1 r2",
+    "  …",
+    "  ## n2 overview",
     "  …",
     "  EOF",
-    "`## n1 r2` addresses another snippet; JSON {\"r2\": {\"gist\": …, \"body\": …}} is accepted too.",
+    "A very long list may go in a few large batches, the reader's snippet first. JSON {\"n1 r2\": {\"gist\": …, \"body\": …}} is accepted too.",
   }, "\n")
 end
 
@@ -20,7 +24,7 @@ end
 function M.tour(live, ctx)
   return table.concat({
     "[code-tour ast] Write the explanations for this AST tour (project " .. live.root .. ").",
-    "Write snippets in walk order, the reader's first; each in one pass, gist and body together.",
+    "Write snippets in walk order, the reader's first, gist and body together, many boxes to a fill.",
     "",
     live:outline(ctx),
     "",

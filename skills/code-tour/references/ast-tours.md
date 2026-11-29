@@ -14,7 +14,7 @@ For a requested Java example, supply a scratch `CodeTourScenario.java` containin
 
 A `[code-tour ast]` message already refers to a live tour. It can ask for its outline, boxes that became pending after an adjustment, or a newly opened callee. Fill the requested boxes in walk order through the supplied command. For a `[code-tour explain]` prompt that supplies AST region IDs and asks for Markdown, fill the named regions through that command. If a selection split a region, write the selected region and the remaining regions named in the request. Use the prompt's format to distinguish this from a selection request for JSON stops.
 
-The first paragraph of each section is the gist. A snippet-specific fill accepts headings such as `## overview` and `## r2`. A multi-snippet fill can qualify a region with its snippet ID, for example `## n1 r2`. Preserve the pane and tour token from the live outline. Use `code-tour adjust --tour T` for requested route or detail changes and use the new outline and fill commands it returns.
+The first paragraph of each section is the gist. A snippet-specific fill accepts headings such as `## overview` and `## r2`. A multi-snippet fill can qualify a region with its snippet ID, for example `## n1 r2`. Batch the writes: send all requested boxes in one multi-snippet fill, or a few large ones for a very long list, never one fill per snippet. One unknown heading rejects the whole batch. Preserve the pane and tour token from the live outline. Use `code-tour adjust --tour T` for requested route or detail changes and use the new outline and fill commands it returns.
 
 ## Query the code graph
 

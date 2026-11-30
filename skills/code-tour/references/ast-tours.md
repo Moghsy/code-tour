@@ -8,7 +8,20 @@ Start with `code-tour ast ENTRY`. Use the returned region IDs and fill commands.
 
 Write the entry overviews and route edge notes in the originating conversation. Give workers whole snippets in walk order, starting where the reader is, and batch several light snippets together. Use the highest tier in each batch and the configured model for that tier. A worker runs `code-tour brief N --tour T`, reads interfaces and code, fills directly with `code-tour --fill N --tour T --model M`, and reports only `done` or `escalate: REASON`. Escalate an uncertain snippet one tier. Consider the model that wrote a box when following up on a reader question or raising its detail. Write the fills yourself if delegation or model mappings are unavailable. For a fallback result, author stops using the ordinary tour workflow below.
 
-For a requested Java example, supply a scratch `CodeTourScenario.java` containing a standalone launcher method that constructs the inputs and calls the relevant symbol. Submit it with `code-tour scenario BOX FILE --tour T` using the pending question's box ID. The editor captures results when the configured debugger can run the scenario with project consent. When asked for a fallback, answer with an illustrative example labelled `generated`.
+## Examples and line values
+
+When the reader asks for an example, sample values or data flow (in the conversation, a question, an explain context or a `[code-tour trace]` request), put the values on the source lines as a debugger would. Pick one concrete input and carry it through every connected snippet it reaches:
+
+```sh
+code-tour values --pane P --tour T <<'EOF'
+{"input": "order of 2 lines, 10% discount", "output": "27.00",
+ "values": {"n1": {"22": "total = 30.00", "25": "discounted = 27.00"}, "n2": {"41": "returns 30.00"}}}
+EOF
+```
+
+Keys are current absolute line numbers inside the snippet, read from the file just before sending. Annotate every executed value-producing line, following [the annotation rules](authored-tours.md#nested-calls-and-explanation-depth); values here are plain text. Work them out from the code and never guess an unknown result. One bad line rejects the batch. Repeat the same `input` (or omit it) to add snippets to the active example; another input replaces it, and `--clear` removes it. The editor labels these values `generated`. Answer a question through its own reply command too, briefly.
+
+For a question about Java code, prefer real values: supply a scratch `CodeTourScenario.java` containing a standalone launcher method that constructs the inputs and calls the relevant symbol. Submit it with `code-tour scenario BOX FILE --tour T` using the pending question's box ID. The editor captures locals at region boundaries when the configured debugger can run the scenario with project consent, draws them on the lines labelled `executed`, and answers the question itself. Do not send `code-tour values` while it runs or after it succeeds. When asked for a fallback, use `code-tour values` and answer with an illustrative example labelled `generated`.
 
 ## Handle AST editor requests
 

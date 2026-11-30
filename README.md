@@ -107,6 +107,8 @@ The plugin supplies facts and the agent supplies judgement, in three steps:
 
 Calls are bound by receiver type, never by bare name, so an unknown receiver stays unresolved instead of matching an unrelated method. Members generated at build time (Lombok builders including `@SuperBuilder` and `@Builder` on constructors and static methods, getters, setters, `@With`, `@Singular`, `@Slf4j` loggers and constructors, and Python dataclasses) are synthesized from annotations; add rules for other generators with `ast.synthesizers`, and continue calls the language cannot follow, such as a Lambda invoke, with `ast.boundaries = { { call = "AWSLambda.invoke", to = "OrderHandler#handleRequest" } }`.
 
+`:CodeTourTrace [context]` asks the agent to trace a concrete example and draws the value of each executed line at the line end, labelled `[generated]`. Asking for an example in a question or an explain context (`aE`) does the same. `:CodeTourTrace!` removes the values.
+
 When a project test reaches the current snippet, `:CodeTourExample` opens the test as an optional snippet. `:CodeTourRecord` captures locals from the selected Java test if nvim-dap and jdtls are configured with Java Debug and Java Test support. Recording requires project consent. Set `ast.examples.record = false` to disable execution.
 
 ## Tests

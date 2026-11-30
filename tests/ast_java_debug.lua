@@ -140,6 +140,7 @@ t.finish("real Java recordings", function()
   end
   local source_win = state.win
   local tab = vim.api.nvim_get_current_tabpage()
+  t.check(vim.wait(20000, function() return state.stops[1].test_example ~= nil end), "the test example is offered")
   vim.cmd.CodeTourRecord()
   t.check(vim.wait(20000, function() return live.recorded ~= nil end), "CodeTourRecord captured real JUnit values")
   wait_for_close()

@@ -229,6 +229,9 @@ local function parse_json(payload, default_n)
             or (example.test ~= nil and type(example.test) ~= "string") then
           fail(("Box %q: example needs text and a source (generated, test, recorded)"):format(p.key))
         end
+        if example.values ~= nil then
+          fail(("Box %q: an example fill is prose; send line values with code-tour values"):format(p.key))
+        end
         example = { text = trim(example.text), source = example.source, test = example.test }
       end
       if p.box:match("^edge ") then

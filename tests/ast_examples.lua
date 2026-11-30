@@ -76,6 +76,11 @@ t.finish("AST examples", function()
   local answer = state.stops[state.stop].thread[1]
   t.eq(answer.source, "executed", "Captured scenario is stored as executed")
   t.check(answer.answer:find("lines = 0", 1, true), "Scenario result is part of the answer")
+  tour.ask("Show the values", "stay")
+  tour.ast_values({ input = "empty order", values = { n1 = { [tostring(state.stops[state.stop].start)] = "lines = 0" } } })
+  tour.answer("The order is empty.", "1.1")
+  t.eq(state.stops[state.stop].thread[2].answer, "The order is empty.",
+    "An answer shows after the values refreshed the stored threads")
   local recipe = state.ast.recipe.id
   tour.ast_history(recipe)
   t.eq(state.stops[1].gist, "Validate the order.", "Reopening uses the persisted note")

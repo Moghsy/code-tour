@@ -758,7 +758,7 @@ A change confined to a method body is never treated as cosmetic, as Understand A
 ### 12.1 Kinds
 
 - A box's **standard example** ("an order of 2 lines totalling 30 and a 10% discount, so 27 is charged") is part of its explanation. It is stored in the note (§3.5), shown at normal detail and above, and goes stale with the note.
-- **Requested examples** ("show me with an empty order", "what if the card is declined?") are answers to questions. They live in the box's Q&A thread and never become its explanation, so the next tour does not present one reader's scenario as the box's example.
+- **Requested examples** ("show me with an empty order", "what if the card is declined?") are answers to questions. They live in the box's Q&A thread and, as line values, on the live tour (§12.4); they never become its explanation, so the next tour does not present one reader's scenario as the box's example.
 
 Every example shows its source: `test`, `recorded`, `executed` or `generated`.
 
@@ -768,7 +768,7 @@ The agent should invent as little as possible: the project's tests and its runni
 
 1. **Tests, mechanically.** The symbol graph indexes test methods (in test source roots, annotated `@Test` or in classes named `*Test`/`*Tests`) whose sites reach a symbol, directly or along its main flow. Python also recognizes pytest-style names. The most direct test, then the one with the most assertions, is offered beside the root box as an extra snippet of kind `example` (why "example: test"). Open it with `:CodeTourExample` or select it from the snippet list. The agent writes nothing; at most it adds one sentence to the standard example pointing at the test.
 2. **Recorded runs.** `:CodeTourRecord` runs the selected Java test through nvim-dap, jdtls and the Java Debug and Java Test extensions. The default consent prompt remembers the reader’s Allow or Decline decision for the project in `meta.json`. It stops at the region boundaries of the main-flow snippets and records the locals: primitives and strings in full, other objects by `toString()` truncated to 80 characters. The tour then shows real values inline as virtual text (`total = 30.00`, `discounted = 27.00`, `result.ok = true`), a data-flow example produced entirely by execution. A recording is keyed by the test’s identity and fingerprint together with the main-flow region fingerprints. Recordings are stored under `recordings/` and are reused only for matching code. `ast.record_timeout_ms` (default 30000) bounds a run.
-3. **Executed scenarios.** For a requested Java example, the agent submits the source of a scratch `CodeTourScenario.java` with a launcher that builds the inputs and calls the symbol. Use `code-tour scenario BOX FILE --tour T` for a pending question. The plugin compiles the launcher against the project’s test classpath, captures values through the debugger, and adds them to the Q&A thread alongside the scenario code. Scratch files live in `stdpath("cache")`.
+3. **Executed scenarios.** For a requested Java example, the agent submits the source of a scratch `CodeTourScenario.java` with a launcher that builds the inputs and calls the symbol. Use `code-tour scenario BOX FILE --tour T` for a pending question. The plugin compiles the launcher against the project’s test classpath, captures values through the debugger, adds them to the Q&A thread alongside the scenario code, and draws them on the source lines (`executed`). Scratch files live in `stdpath("cache")`.
 4. **Generated**, as today, only when nothing can run (no build, no debugger, no consent). Such examples are marked `generated`, so the reader knows they are illustrative.
 
 ### 12.3 Safety
@@ -776,6 +776,12 @@ The agent should invent as little as possible: the project's tests and its runni
 - Only tests and scratch scenarios are ever run, never the application itself, and only after consent. Tests may still touch real resources (a database, the network); the consent prompt says so.
 - Runs happen in the background and never block the tour. A failed or timed-out run falls back to the next source.
 - Everything degrades gracefully: without a debugger, tests are still offered (1); without tests, examples are generated (4).
+
+### 12.4 Line values
+
+`code-tour values --tour T` draws the values of a requested example at the line ends of AST snippets, labelled `generated`: `{"input", "output", "values": {"n1": {"22": "total = 30.00"}}}`. This is the one AST reply addressed by line number, because it annotates lines rather than regions; a line outside its snippet, an unknown snippet or a changed source rejects the whole batch. Values belong to the live tour and are never stored. They are shown only while the snippet's lines are exactly those that were traced. The same input (or none) adds to the active example, another input replaces it, and `--clear` or `:CodeTourTrace!` removes it. Only one example is shown at a time: line values hide recorded ones, and a new run replaces line values.
+
+`:CodeTourTrace [context]` asks the agent for such an example over the current snippet and the main flow. Questions and explain requests with context carry the same instructions, also when the selected boxes are already explained. While an example is active, a newly opened call that needs writing is asked to continue it. A fill's `example` stays prose and rejects `values`.
 
 Finding tests resolves every test in the index, so the editor never does it while a request waits: the tour is shown first, the catalog is built in the background in slices of about 10 ms, and the test examples join the tour when it is ready. Queries that need the answer (`explain`, `impact`) build it synchronously.
 
@@ -861,6 +867,7 @@ Members generated at build time (Lombok `@Builder`, `@Getter`, `@Setter`, `@Data
 | `code-tour explain/flow/callers/impact/path/search …` | `know(cmd, args)` | the store and symbol graph for coding agents (§13.1) |
 | `code-tour note SYMBOL FILE [--detail D] [--model M]` | `know("note", opts)` | write back an explanation (§13.3) |
 | `code-tour scenario BOX FILE --tour T` | `ast_scenario(opts)` | run a scratch Java scenario for a pending question (§12.2) |
+| `code-tour values --tour T [--file F] [--clear]` | `ast_values(opts)` | draw an example's line values (§12.4) |
 | `code-tour agent install/uninstall` | | the `CLAUDE.md`/`AGENTS.md` section (§13.2) |
 | `code-tour codegraph [--project DIR] [--out PATH] [--rebuild] [--pane P]` | `code_graph(opts)` | write or reuse the persisted graph (§15.1) |
 | `code-tour analyze communities\|gods\|crossings\|neighbors SYMBOL\|concepts` | `analyze(opts)` | lazy graph analysis (§15.2) |
@@ -869,6 +876,7 @@ Members generated at build time (Lombok `@Builder`, `@Getter`, `@Setter`, `@Data
 | `:CodeTourDetail {detail}` | | change detail on the current tour (§10) |
 | `:CodeTourHistory [id]` | | open an AST recipe from the repository history |
 | `:CodeTourExample` | | open the current snippet’s test example |
+| `:CodeTourTrace[!] [context]` | | ask the agent for an example's line values; `!` removes them |
 | `:CodeTourRecord` | | capture Java test locals for the current tour |
 | `:CodeTourCodeGraph` | | export the project symbol graph and show its path |
 
@@ -917,6 +925,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 | `tests/ast_store.lua` | worktree and user stores, conflicts, versions, relocation, freshness, Q&A, concurrent fills, history and pruning |
 | `tests/ast_cache.lua` | index reuse, remembered lookup misses, per-language greps, deadlines and path spelling |
 | `tests/ast_examples.lua`, `tests/ast_recordings.lua` | test ranking and navigation, consent, executed example Q&A, recording fingerprints and mocked debugger lifecycle |
+| `tests/ast_trace.lua` | line values: validation, display, requests, continuation, clearing and stale code |
 | `tests/ast_tiers.lua` | tier rules, brief contents, previous stale text and model attribution |
 | `tests/ast_enrichment.lua`, `tests/ast_fallback.lua` | hints, entry candidates, overrides, parser errors, missing backends and agent-authored ranges |
 | `tests/ast_python.lua` | opt-in extraction, resolution, route, entry discovery and symbol export |

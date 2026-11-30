@@ -199,7 +199,10 @@ local function decorate(stop, box, layout)
   local example = stop.recorded_example or box.example or stop.example
   for line, value in pairs((example or {}).values or {}) do
     local label = type(value) == "table" and value.value or value
-    if example.source == "recorded" then label = "[recorded] " .. label end
+    local source = example.source
+    if source == "recorded" or source == "executed" or source == "generated" then
+      label = ("[%s] %s"):format(source, label)
+    end
     if label:find("%S") and not label:lower():match("^%s*unchanged[%s%.!]*$") then
       vim.api.nvim_buf_set_extmark(
         stop.buf,
@@ -1088,7 +1091,7 @@ function ast_refresh()
     return
   end
   live:apply_edge_notes()
-  local recordings = require("code-tour.ast.recordings")
+  local recordings, trace = require("code-tour.ast.recordings"), require("code-tour.ast.trace")
   local record = live.recorded
   if record and not recordings.valid(live, record) then record = nil end
   local records = {}
@@ -1098,7 +1101,7 @@ function ast_refresh()
       if site.site == stop.site and site.target == stop.target then stop.why = site.why; break end
     end
     if stop.ast and not stop.lazy then
-      if not record and stop.test_example then
+      if not record and not live.trace and stop.test_example then
         local test = stop.test_example.example.test
         if records[test] == nil then records[test] = recordings.lookup(live, { id = test }) or false end
         if records[test] then record = records[test] end
@@ -1108,7 +1111,9 @@ function ast_refresh()
   for _, stop in ipairs(s.stops) do
     if stop.ast and not stop.lazy then
       local sn = live.snippets[stop.anchor]
-      stop.recorded_example = sn and record and not live:changed(sn) and recordings.values(sn, record) or nil
+      -- One example at a time: a requested one hides the recorded values of another run.
+      stop.recorded_example = sn and (live.trace and trace.example(live, sn, stop)
+        or not live.trace and record and not live:changed(sn) and recordings.values(sn, record)) or nil
       for _, box in ipairs(stops.boxes(stop)) do
         local sn, region, rest = live:resolve_anchor(box.anchor or "")
         if sn and not rest then
@@ -1522,6 +1527,20 @@ local function ast_fill(id, input, opts)
   return result
 end
 
+-- The shown stop of an AST snippet, for its line range.
+local function ast_stop(n)
+  for _, stop in ipairs(s.stops) do
+    if stop.ast and not stop.lazy and stop.anchor == n then return stop end
+  end
+end
+
+-- How the agent delivers line values for one snippet (§12.4).
+local function ast_values_help(sn, when)
+  local stop = sn and ast_stop(sn.n)
+  return stop and require("code-tour.ast.trace").help(s.ast, ast_ctx(), { { sn, stop } }, when) or nil
+end
+local ASKED = "If this asks for an example, sample values or data flow, also"
+
 -- `ad` on a lazy site (§9.5): build the target's snippet and insert it in place of the
 -- lazy call, enter it, and ask the agent for its boxes unless the store has them all.
 local function ast_expand(call)
@@ -1544,7 +1563,8 @@ local function ast_expand(call)
       n = parent.anchor, label = parent.title, box = pbox and pbox.anchor and pbox.anchor:match("%.(.+)$") or "overview",
       note = pbox and pbox.note or "",
     }
-    ast_deliver(require("code-tour.ast.prompts").snippet(s.ast, ast_ctx(), sn, caller),
+    ast_deliver(require("code-tour.ast.prompts").snippet(s.ast, ast_ctx(), sn, caller,
+      s.ast.trace and ast_values_help(sn, "An example is active. Continue it into this call:")),
       "Requested explanation: " .. sn.label)
   else
     started("Opening explanation: " .. sn.label)
@@ -1582,12 +1602,16 @@ local function ast_explain(selection, context, action)
     local _, region = s.ast:resolve_anchor(res.sn.n .. "." .. id)
     if s.ast:status(res.sn, region) ~= "fresh" then boxes[#boxes + 1] = id end
   end
-  if #boxes == 0 then
+  -- A fresh box needs no writing, but what the reader asked for still has to reach the agent.
+  local asked = context and context:find("%S") ~= nil
+  if #boxes == 0 and not asked then
     render(false)
     return res.sn.n
   end
+  local fresh = #boxes == 0
   local prompt = require("code-tour.ast.prompts").explain(s.ast, ast_ctx(), {
-    sn = res.sn, boxes = boxes, synthetic = res.synthetic, context = context, text = selection.text,
+    sn = res.sn, boxes = fresh and res.boxes or boxes, fresh = fresh, synthetic = res.synthetic, context = context,
+    text = selection.text, values = asked and ast_values_help(res.sn, ASKED) or nil,
   })
   started(("Generating explanation for %s %s…"):format(res.sn.n, res.boxes[1]))
   deliver(prompt, action or "stay", function(ok, err)
@@ -1669,6 +1693,7 @@ function M.ast_adjust(ops)
   -- Preserve snippet IDs previously sent to a writer.
   rebuilt.ids, rebuilt.next_n = vim.deepcopy(live.ids), live.next_n
   rebuilt.snippets, rebuilt.built = {}, {}
+  rebuilt.trace = live.trace
   rebuilt:assemble()
   local data = stops.normalize(rebuilt:stops(), s.root)
   local here = ast_here()
@@ -1841,6 +1866,8 @@ function M.ask(question, action, selected)
     if sn then
       local tier, suggested = require("code-tour.ast.tiers").writer(sn, found and found.model)
       if suggested then prompt = prompt .. ("\nWriter tier: %s (%s)"):format(tier, suggested) end
+      local help = ast_values_help(sn, ASKED)
+      if help then prompt = prompt .. "\n" .. help end
     end
   end
   local turn = { question = question, box_id = id }
@@ -1894,6 +1921,10 @@ function M.answer(text, id)
   if s.ast and target.box.ast then
     local sn, region = s.ast:resolve_anchor(target.box.anchor)
     if sn then s.ast:save_turn(sn, region, target.turn) end
+    -- A refresh since the question reloaded the thread, so the box may hold a copy of the turn.
+    for i, turn in ipairs(target.box.thread) do
+      if turn.id and turn.id == target.turn.id then target.box.thread[i] = target.turn end
+    end
   end
   if select(2, current()) == target.box then s.page = "latest" end
   if not typing() then
@@ -1913,12 +1944,52 @@ function M.ast_record()
       return
     end
     if s.ast == live then
-      live.recorded = record
+      live.recorded, live.trace = record, nil
       ast_refresh()
       render(false)
       notify("Recorded example from " .. input.label)
     end
   end)
+end
+
+-- Line values for a requested example (§12.4). opts.clear removes them.
+function M.ast_values(opts)
+  local live = assert(s.ast, "Open an AST tour first (code-tour ast)")
+  local result
+  if opts.clear then
+    live.trace, live.recorded, result = nil, nil, { cleared = true }
+  else
+    result = require("code-tour.ast.trace").apply(live, opts, ast_stop)
+  end
+  ast_refresh()
+  if not typing() then render(false) end
+  return result
+end
+
+-- Ask the agent to trace a concrete example through the current snippet and the main flow.
+function M.ast_trace(context)
+  local live = assert(s.ast, "Open an AST tour first")
+  local ok, why = ast_guard()
+  assert(ok, why)
+  local stop = current()
+  local sn = stop and stop.ast and stop.anchor and live:resolve_anchor(stop.anchor)
+  assert(sn and not stop.lazy, "Move to an AST snippet first")
+  if not generation() then return end
+  local list, seen = { { sn, stop } }, { [sn.n] = true }
+  for _, other in ipairs(live:all()) do
+    local shown = other.main and not seen[other.n] and ast_stop(other.n)
+    if shown then
+      seen[other.n] = true
+      list[#list + 1] = { other, shown }
+    end
+  end
+  local lines = { ("[code-tour trace] %s %s (project %s)"):format(sn.n, sn.label, live.root) }
+  if context and context:find("%S") then lines[#lines + 1] = "Reader's context: " .. context end
+  lines[#lines + 1] = "Choose a concrete input, carry it through the snippets below that it reaches, and"
+  lines[#lines + 1] = require("code-tour.ast.trace").help(live, ast_ctx(), list, "for each of them")
+  local prompt = table.concat(lines, "\n")
+  ast_deliver(prompt, "Requested an example for " .. sn.label)
+  return prompt
 end
 
 function M.ast_scenario(opts)
@@ -1960,6 +2031,10 @@ function M.ast_scenario(opts)
     end
     request.turn.source = "executed"
     M.answer(table.concat(lines, "\n"), id)
+    -- Only now: a refresh reloads the Q&A threads.
+    live.recorded, live.trace = record, nil
+    ast_refresh()
+    if not typing() then render(false) end
   end)
   return { box = id, requested = true }
 end
@@ -2865,6 +2940,11 @@ function M.setup(opts)
     local ok, err = pcall(M.ast_record)
     if not ok then notify(err) end
   end, { force = true })
+  vim.api.nvim_create_user_command("CodeTourTrace", function(args)
+    local ok, err
+    if args.bang then ok, err = pcall(M.ast_values, { clear = true }) else ok, err = pcall(M.ast_trace, args.args) end
+    if not ok then notify(err) end
+  end, { nargs = "*", bang = true, force = true })
   vim.api.nvim_create_user_command("CodeTourExample", function()
     local stop = current()
     if stop and stop.test_example then M.expand_call(stop.test_example) else notify(no_example() or "No test example") end

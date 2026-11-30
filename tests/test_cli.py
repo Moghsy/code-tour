@@ -70,6 +70,20 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(send.call_args.args[1:4], ('ast_scenario', [dict(box='n1.r2', source=source.read_text())], 'tour-1'))
                 stdout.write.assert_called()
 
+    def test_values_reads_json_and_uses_live_tour_token(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'values.json'
+            payload = dict(input='x = 1', values=dict(n1={'12': 'y = 2'}))
+            source.write_text(json.dumps(payload))
+            target = dict(address='/values', instance_id='values', cwd=str(self.root))
+            with patch.object(cli, 'choose', return_value=target), patch.object(cli, 'deliver', return_value={'lines': 1}) as send:
+                with patch('sys.stdout'):
+                    common = ['--tour', 'tour-1', '--project', str(self.root)]
+                    self.assertEqual(cli.main(['values', '--file', str(source), *common]), 0)
+                    self.assertEqual(send.call_args.args[1:4], ('ast_values', [payload], 'tour-1'))
+                    self.assertEqual(cli.main(['values', '--clear', *common]), 0)
+                    self.assertEqual(send.call_args.args[1:4], ('ast_values', [dict(clear=True)], 'tour-1'))
+
     def test_knowledge_budget_keeps_gists_before_optional_bodies(self):
         full = {'boxes': [{'gist': 'first', 'body': 'A' * 30}, {'gist': 'second', 'body': 'B' * 30}]}
         unbounded = cli.budget_knowledge(full, 100)

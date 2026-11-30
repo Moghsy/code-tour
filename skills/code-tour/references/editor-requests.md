@@ -8,7 +8,7 @@ Do not ask for editor confirmation when the CLI already resolves one. Under Herd
 
 ## Reply context
 
-An editor request can include the tour path, the current box, selected source or a caller excerpt, reader context, and a reply command. Read additional source or the tour file when necessary. Keep notes general and put requested examples in source-line annotations. For those annotations, follow [the authored tour example rules](authored-tours.md#nested-calls-and-explanation-depth).
+An editor request can include the tour path, the current box, selected source or a caller excerpt, reader context, and a reply command. Read additional source or the tour file when necessary. Keep notes general and put requested examples in source-line annotations. In an AST tour, deliver them with [`code-tour values`](ast-tours.md#examples-and-line-values). In an authored tour, follow [the authored tour example rules](authored-tours.md#nested-calls-and-explanation-depth).
 
 ## Respond to existing requests
 

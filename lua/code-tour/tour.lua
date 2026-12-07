@@ -326,11 +326,19 @@ local function register_pending(data)
   return #list > 0 and list or nil
 end
 
-local function prepare(input, root, review, base)
+-- Prepare one stop's diff. An AST tour knows the repository of each file and what it is
+-- reviewed against: an explicit base wins, then the repository's own, then the tour's.
+local function diff_stop(stop, root, explicit, base, live)
+  local repo, own
+  if live then repo, own = live:review_source(stop.path) end
+  require("code-tour.review").prepare(stop, root, explicit or own or base, repo)
+end
+
+local function prepare(input, root, review, explicit, base, live)
   local data = stops.normalize(input, root)
   if review then
     for _, stop in ipairs(data) do
-      if not stop.lazy then require("code-tour.review").prepare(stop, root, base) end
+      if not stop.lazy then diff_stop(stop, root, explicit, base, live) end
     end
   end
   return data
@@ -338,19 +346,20 @@ end
 
 function M.review(base)
   assert(current(), "Open a tour before showing its diff")
-  base = base and base ~= "" and base or s.base or "HEAD"
+  local explicit = base and base ~= "" and base or s.rebase
+  base = explicit or s.base or "HEAD"
   local prepared = {}
   for _, stop in ipairs(s.stops) do
     if not stop.placeholder and not stop.lazy then
       local copy = vim.deepcopy(stop)
-      require("code-tour.review").prepare(copy, s.root, base)
+      diff_stop(copy, s.root, explicit, base, s.ast)
       prepared[#prepared + 1] = { stop = stop, added = copy.added, removed = copy.removed }
     end
   end
   for _, item in ipairs(prepared) do
     item.stop.added, item.stop.removed = item.added, item.removed
   end
-  s.review, s.base = true, base
+  s.review, s.base, s.rebase = true, base, explicit
   render(false)
   return { review = true, base = base }
 end
@@ -365,7 +374,7 @@ local function activate(data, opts, root, append, review, base)
     s.id = vim.fn.sha256(tostring(vim.uv.hrtime()) .. vim.fn.getpid()):sub(1, 16)
     s.stops, s.pending, s.questions, s.frames, s.walk_index, s.zoom = {}, {}, {}, {}, nil, nil
     s.stop, s.box = 1, 1
-    s.ast = nil
+    s.ast, s.rebase = nil, nil
   end
   clear_intent()
   s.frames = {}
@@ -401,7 +410,7 @@ function M.show(input, opts)
     review = s.review
   end
   local base = opts.base or (append and s.base or nil)
-  local data = prepare(input, root, review, base)
+  local data = prepare(input, root, review, opts.base or (append and s.rebase or nil), base, append and s.ast or nil)
   -- Snippets marked `pending` are streamed: shown as placeholders on the route, then
   -- filled in by the agent in walk order (see M.fill).
   local result = activate(data, opts, root, append, review, base)
@@ -1047,6 +1056,7 @@ local function ast_attach_examples(live, data)
         local input = examples.snippet(test)
         local why = input.why
         input.why = nil
+        input.file = require("code-tour.ast.project").editor_file(live.idx, input.file)
         local example = stops.normalize({ input }, live.root)[1]
         example.why = why
         example._parent_stop, example._parent_box = stop, stop
@@ -1238,7 +1248,7 @@ local function ast_review(data)
     for _, stop in ipairs(data) do
       if not stop.lazy then
         -- a jump can reach a file with no repository: it is shown without a diff
-        local ok, err = pcall(require("code-tour.review").prepare, stop, s.root, s.base)
+        local ok, err = pcall(diff_stop, stop, s.root, s.rebase, s.base, s.ast)
         if not ok then notify("No diff for " .. stop.path .. ": " .. tostring(err)) end
       end
     end
@@ -1350,12 +1360,13 @@ local function ast_immediate(request)
     return ast.outline({}, request)
   end
   ast_refuse_replacing(request)
+  ast.workspace(request)
 end
 
 -- Show a built tour (or report why there is none).
 local function ast_present(request, live, err)
   if not live then
-    local fallback = require("code-tour.ast").fallback_reason(err, request.root)
+    local fallback = require("code-tour.ast").fallback_reason(err, request.root, request.workspace)
     if fallback then return { fallback = true, reason = fallback } end
     error(err, 0)
   end
@@ -1428,7 +1439,8 @@ local rebuilds = 2 -- how often files may change under a build before it gives u
 -- False when the sources changed since the build read them.
 local function still_current(idx)
   return not idx or idx:buffers_current()
-    and require("code-tour.ast").index({ root = idx.root, cache_dir = idx.cache_dir }):signature() == idx.signature
+    and require("code-tour.ast").index({ root = idx.root, cache_dir = idx.cache_dir,
+      workspace = idx.workspace }):signature() == idx.signature
 end
 
 -- `ast_tour` without blocking the editor: the tour is built in slices and shown when ready,
@@ -1686,7 +1698,7 @@ function M.ast_adjust(ops)
   recipe.overrides = vim.list_extend(recipe.overrides or {}, normalized)
   recipe.detail = ops.detail or live.detail
   local request = { root = live.root, recipe = recipe, store = live.store, cache_dir = live.idx.cache_dir,
-    cwd = ops.cwd, review_base = live.review_base }
+    cwd = ops.cwd, review_base = live.review_base, review_repos = live.review_repos, workspace = live.idx.workspace }
   local rebuilt, reason = require("code-tour.ast.live").new(request)
   assert(rebuilt, reason)
   require("code-tour.ast.deadline").finish()
@@ -1710,9 +1722,10 @@ end
 function M.ast_history(id)
   local root = s.root or vim.fn.getcwd()
   local ast = require("code-tour.ast")
-  local store = require("code-tour.ast.store").new(ast.index({ root = root }), ast.options)
+  local workspace = s.ast and s.ast.idx.workspace
+  local store = require("code-tour.ast.store").new(ast.index({ root = root, workspace = workspace }), ast.options)
   local function open(recipe)
-    local ok, result = pcall(M.ast_tour, { root = root, recipe = recipe, send = true, origin = s.origin })
+    local ok, result = pcall(M.ast_tour, { root = root, workspace = workspace, recipe = recipe, send = true, origin = s.origin })
     if not ok then notify(result)
     elseif result.fallback then notify(result.reason) end
     return ok and result or nil
@@ -2519,7 +2532,7 @@ function M.fill(id, input, opts)
   if review == nil then
     review = s.review
   end
-  local data = prepare(input, s.root, review, opts.base or s.base)
+  local data = prepare(input, s.root, review, opts.base or s.rebase, s.base, s.ast)
   local roots = stops.roots(data)
   if request.definition then
     assert(vim.api.nvim_buf_is_valid(request.definition.buf)
@@ -2929,7 +2942,8 @@ function M.setup(opts)
     end
   end, { nargs = "*", force = true })
   vim.api.nvim_create_user_command("CodeTourCodeGraph", function()
-    local ok, result = pcall(M.code_graph, { root = s.root or vim.fn.getcwd() })
+    local ok, result = pcall(M.code_graph, { root = s.root or vim.fn.getcwd(),
+      workspace = s.ast and s.ast.idx.workspace })
     notify(ok and ("Code graph: " .. result.path) or result)
   end, { force = true })
   vim.api.nvim_create_user_command("CodeTourHistory", function(args)

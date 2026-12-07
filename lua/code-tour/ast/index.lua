@@ -190,7 +190,7 @@ function Index:configure()
   configured = self
   for _, backend in ipairs(self.backends) do
     if backend.configure then
-      backend.configure(self.root)
+      backend.configure(self.root, self.workspace and self.workspace.repos)
     end
   end
 end
@@ -330,10 +330,16 @@ function Index:signature()
     parts[#parts + 1] = rel .. " " .. self.stamps[rel]
   end
   -- path aliases are read from these (lang/typescript.lua)
-  for _, name in ipairs({ "tsconfig.json", "tsconfig.base.json", "jsconfig.json" }) do
-    local stat = vim.uv.fs_stat(self.root .. "/" .. name)
-    if stat then
-      parts[#parts + 1] = ("%s %d.%d:%d"):format(name, stat.mtime.sec, stat.mtime.nsec, stat.size)
+  local config_dirs = { self.root }
+  for _, repo in ipairs(self.workspace and self.workspace.repos or {}) do
+    config_dirs[#config_dirs + 1] = repo.root
+  end
+  for _, dir in ipairs(config_dirs) do
+    for _, name in ipairs({ "tsconfig.json", "tsconfig.base.json", "jsconfig.json" }) do
+      local stat = vim.uv.fs_stat(dir .. "/" .. name)
+      if stat then
+        parts[#parts + 1] = ("%s/%s %d.%d:%d"):format(dir, name, stat.mtime.sec, stat.mtime.nsec, stat.size)
+      end
     end
   end
   local unsaved = {}

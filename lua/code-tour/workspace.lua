@@ -107,6 +107,39 @@ function M.resolve(path)
   return { root = context.root, main = context.main, repos = repos }
 end
 
+-- A workspace of the repositories holding `paths`, named for one tour (`ast --review --repo`)
+-- whatever the hooks say. Its root is their nearest common directory that is none of them.
+function M.of(paths)
+  local index = require("code-tour.ast.index")
+  local roots, seen = {}, {}
+  for _, path in ipairs(paths) do
+    assert(vim.uv.fs_stat(path), "No such repository: " .. path)
+    local root, is_git = index.root(path)
+    assert(is_git, "Not a Git repository: " .. path)
+    if not seen[root] then
+      seen[root] = true
+      roots[#roots + 1] = root
+    end
+  end
+  assert(#roots > 0, "No repository given")
+  local base = vim.fs.dirname(roots[1])
+  local function holds(root)
+    return root ~= base and vim.fs.relpath(base, root) ~= nil
+  end
+  while not vim.iter(roots):all(holds) do
+    local parent = vim.fs.dirname(base)
+    assert(parent ~= base, "The repositories share no parent directory")
+    base = parent
+  end
+  local repos = vim.tbl_map(function(root)
+    return { dir = vim.fs.relpath(base, root), root = root }
+  end, roots)
+  table.sort(repos, function(a, b)
+    return a.dir < b.dir
+  end)
+  return { root = base, repos = repos }
+end
+
 -- Saved tours in a worktree prefer the worktree's own copy of each repository, then the main
 -- copy's. `root` is a repository root recorded in a saved tour (under either copy).
 function M.prefer(context, root)

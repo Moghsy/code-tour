@@ -56,10 +56,11 @@ function M.box_note(found)
 end
 
 -- The path the editor opens: index paths are relative to the root, except a file in a
--- checkout attached for an agent range (`@web/src/api.ts`, §14), which is not under it.
+-- repository that may be elsewhere: a checkout attached for an agent range (`@web/src/api.ts`,
+-- §14), or a workspace repository its worktree takes from the main copy.
 local function editor_file(idx, file)
   local repo = file and idx and idx.repo_of and idx:repo_of(file)
-  return repo and repo.attached and idx:abs(file) or file
+  return repo and idx:abs(file) or file
 end
 M.editor_file = editor_file
 

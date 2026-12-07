@@ -896,6 +896,31 @@ class AstTourTests(unittest.TestCase):
         self.assertTrue(cli.rpc(self.address, 'return require("tour").state().review'))
         self.run_cli('ast', '--base', 'HEAD', '--pane', self.address, expected=2)
 
+    def test_review_covers_several_repositories(self):
+        base = self.root.parent / 'repos'
+        self.addCleanup(shutil.rmtree, base)
+        for name, number in (('one', 1), ('two', 2)):
+            repo = base / name
+            repo.mkdir(parents=True)
+            source = repo / f'{name.title()}.java'
+            source.write_text(f'class {name.title()} {{\n  int get() {{\n    return 0;\n  }}\n}}\n')
+            git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+            for args in (['init', '-q', '-b', name], ['add', '-A'], ['commit', '-qm', 'base']):
+                subprocess.run([*git, *args], check=True)
+            source.write_text(source.read_text().replace('return 0', f'return {number}'))
+        repos = ['--repo', str(base / 'one'), '--repo', str(base / 'two')]
+        proc = self.run_cli('ast', '--review', *repos, '--base', 'one', '--base', 'two=two',
+                            '--pane', self.address, '--force')
+        self.assertIn('review across 2 repositories', proc.stdout)
+        self.assertIn('one against one', proc.stdout)
+        self.assertIn('two against two', proc.stdout)
+        proc = self.run_cli('ast', '--review', *repos, '--dry-run')
+        self.assertIn('One.get()', proc.stdout)
+        self.assertIn('Two.get()', proc.stdout)
+        self.run_cli('ast', 'One#get', *repos, expected=2)
+        self.run_cli('ast', '--review', '--repo', str(base), expected=2)
+        self.run_cli('ast', '--review', '--base', 'a', '--base', 'b', expected=2)
+
     def test_second_ast_is_refused_without_force(self):
         _, token = self.start()
         proc = self.run_cli('ast', 'OrderService#checkout', '--pane', self.address, expected=1)

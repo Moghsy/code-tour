@@ -717,6 +717,33 @@ def build_tour(address, request, limit=120):
                 pass  # the failure being reported matters more
 
 
+def review_bases(parser, values):
+    """`--base REF` (every repository) and `--base REPO=REF` (one of them)."""
+    base, bases = None, {}
+    for value in values:
+        match = re.fullmatch(r'([^=:^~{}]+)=(.+)', value)
+        if match:
+            bases[match[1].rstrip('/')] = match[2]
+        elif base is not None:
+            parser.error('--base REF was given twice; use --base REPO=REF for one repository')
+        else:
+            base = value
+    return base, bases
+
+
+def repositories(parser, paths):
+    """The Git top level of each `--repo`, without duplicates."""
+    found = []
+    for path in paths:
+        git = subprocess.run(['git', '-C', str(path), 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        if git.returncode != 0:
+            parser.error(f'--repo {path}: not a Git repository')
+        top = Path(git.stdout.strip()).resolve()
+        if top not in found:
+            found.append(top)
+    return found
+
+
 def ast_main(argv):
     parser = argparse.ArgumentParser(
         prog='code-tour ast',
@@ -726,7 +753,10 @@ def ast_main(argv):
     parser.add_argument('--stale', action='store_true', help='Entries are the symbols whose stored explanations are stale (see `analyze kb`), callee first; fresh notes are reused')
     parser.add_argument('--limit', type=int, default=10, help='--stale: at most this many entries')
     parser.add_argument('--review', action='store_true', help='Review the diff: show it in the tour; without entries, tour the changed symbols')
-    parser.add_argument('--base', help='--review: the Git revision to compare with (default: HEAD)')
+    parser.add_argument('--base', action='append', default=[], metavar='[REPO=]REF',
+                        help='--review: the Git revision to compare with (default: HEAD); REPO=REF sets one repository of several (repeatable)')
+    parser.add_argument('--repo', action='append', default=[], type=Path, metavar='PATH',
+                        help='--review: a repository to review (repeatable); one tour covers all of them')
     override_arguments(parser)
     parser.add_argument('--through', action='append', default=[], help='A symbol the main flow must pass through (repeatable)')
     parser.add_argument('--detail', choices=('overview', 'normal', 'detailed', 'exhaustive'))
@@ -741,6 +771,10 @@ def ast_main(argv):
     args = parser.parse_args(argv)
     if args.base and not args.review:
         parser.error('--base needs --review')
+    if args.repo and not args.review:
+        parser.error('--repo needs --review')
+    base, bases = review_bases(parser, args.base)
+    repos = repositories(parser, args.repo)
     if args.review and (args.auto or args.stale):
         parser.error('--review chooses its own entries; drop --auto and --stale')
     if not args.entries and not args.auto and not args.stale and not args.review and not any(item['kind'] == 'add' for item in args.overrides or []):
@@ -770,7 +804,11 @@ def ast_main(argv):
     if args.auto:
         request['auto'] = True
     if args.review:
-        request.update(review=True, base=args.base or 'HEAD')
+        request.update(review=True, base=base or 'HEAD')
+        if bases:
+            request['bases'] = bases
+        if repos:
+            request['repos'] = [str(path) for path in repos]
     if args.overrides:
         request['overrides'] = args.overrides
     if args.detail:
@@ -779,9 +817,13 @@ def ast_main(argv):
     if not args.dry_run and not auto_only:
         # §9.1: the editor builds the tour, shows the whole skeleton and returns the outline.
         key = session_key(args)
-        target = choose(instances(), args.pane, key, root, [])
+        live = instances()
+        target = None
+        # an editor in any of the repositories, the current one first
+        for place in dict.fromkeys([root, *repos]):
+            target = target or choose(live, args.pane, key, place, repos)
         if target is None:
-            target = launch(root)
+            target = launch(Path(os.path.commonpath(repos)) if repos else root)
         request['cli'] = entry_path()
         request['keep_live'] = not args.force
         current_origin = origin(args, root)

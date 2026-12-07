@@ -60,6 +60,12 @@ project index is a *workspace index*:
 - The notes store is `<root>/.code-tour` (the root has no git common directory), or the main
   copy's in a worktree.
 
+- TypeScript path aliases come from each repository's own `tsconfig.json`/`jsconfig.json`, and
+  from the root's for a repository without any.
+
+`code-tour ast --review --repo PATH…` makes such a workspace for one tour, whatever the hooks say
+(`workspace.of`, SPEC-ast-graph §9.1).
+
 ## 3. Saved tours that relocate
 
 On `open_saved`, for every repository of the record that has no explicit
@@ -71,7 +77,8 @@ Explicit overrides always win.
 
 ## 4. Review without a repository at the tour root
 
-`review.prepare` asks `repo(stop.path, root)` first. A returned root is used as the git
+An AST tour knows the repository of each of its files, so its review (SPEC-ast-graph §9.1) needs no
+hook. For other tours, `review.prepare` asks `repo(stop.path, root)` first. A returned root is used as the git
 top level for `git show`, rename detection and base validation. If the hook is unset or
 returns `nil`, the old lookup (`git rev-parse --show-toplevel` in the tour root) runs and fails
 with "Review requires a Git repository or explicit old text" as before.

@@ -113,6 +113,14 @@ function M.available(path, symbol)
   return true
 end
 
+-- The repositories a request names itself (`repos` paths), or the workspace it was built with.
+function M.workspace(request)
+  if not request.workspace and request.repos and #request.repos > 0 then
+    request.workspace = require("code-tour.workspace").of(request.repos)
+  end
+  return request.workspace
+end
+
 -- A fresh project index with a resolver attached.
 function M.index(opts)
   opts = vim.tbl_extend("force", {
@@ -255,7 +263,7 @@ end
 
 function M.code_graph(opts)
   opts = opts or {}
-  local idx = M.index({ root = opts.root, cache_dir = opts.cache_dir })
+  local idx = M.index({ root = opts.root, cache_dir = opts.cache_dir, workspace = opts.workspace })
   local store = require("code-tour.ast.store").new(idx, M.options)
   local out = opts.out
   if not out or out == "" then
@@ -309,9 +317,10 @@ local function with_languages(reason)
   return ("%s (AST languages enabled: %s%s)"):format(reason, table.concat(enabled, ", "), hint)
 end
 
--- err: why the tour could not be built; idx: the project index, or the root to build one for.
+-- err: why the tour could not be built; idx: the project index, or the root to build one for;
+-- workspace: the repositories the request named.
 -- A reason means "author the tour instead"; nil means the error is the agent's to fix.
-function M.fallback_reason(err, idx)
+function M.fallback_reason(err, idx, workspace)
   if type(err) ~= "string" then return end
   if err:find("no parser", 1, true) or err:find("no backend", 1, true) or err:find("parse error", 1, true) then
     return with_languages(err)
@@ -335,7 +344,7 @@ function M.fallback_reason(err, idx)
   -- An unknown symbol in a project with no file in an enabled language (a JavaScript or Lua
   -- repository, or Python before it is enabled) is not a typo: there is nothing to resolve.
   if type(idx) ~= "table" then
-    local ok, built = pcall(M.index, { root = idx })
+    local ok, built = pcall(M.index, { root = idx, workspace = workspace })
     idx = ok and built or nil
   end
   if idx and #(idx.files or {}) == 0 then
@@ -344,7 +353,7 @@ function M.fallback_reason(err, idx)
 end
 
 -- §9.1 dry run: build the tour for entries and return its outline without opening it.
--- opts: { root?, cache_dir?, detail?, through = {specs}, json?, review?, base? }
+-- opts: { root?, cache_dir?, detail?, through = {specs}, json?, review?, base?, bases?, repos? }
 --   -> { outline = text, tour = data } or error
 function M.outline(entries, opts)
   opts = opts or {}
@@ -354,7 +363,7 @@ function M.outline(entries, opts)
   if type(entries) == "string" then
     entries = { entries }
   end
-  local idx = M.cached_index({ root = opts.root, cache_dir = opts.cache_dir })
+  local idx = M.cached_index({ root = opts.root, cache_dir = opts.cache_dir, workspace = M.workspace(opts) })
   if opts.auto and (not entries or #entries == 0) then
     return { root = idx.root, auto = true, candidates = require("code-tour.ast.outline").auto_entries(idx), truncated = idx.truncated or nil }
   end
@@ -362,7 +371,7 @@ function M.outline(entries, opts)
   local warnings
   if opts.review then
     local found, more = require("code-tour.ast.changes").review(idx, opts.base or "HEAD", entries,
-      opts.overrides and #opts.overrides > 0)
+      opts.overrides and #opts.overrides > 0, opts.bases)
     if not found then
       local reason = M.fallback_reason(more, idx)
       if reason then return { fallback = true, reason = reason, root = idx.root } end

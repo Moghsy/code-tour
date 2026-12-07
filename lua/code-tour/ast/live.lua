@@ -106,7 +106,7 @@ local function reopen(idx, saved, entries, through, overrides, cwd)
 end
 
 -- Build a live tour. request: { entries, root?, detail?, through?, cache_dir?, store?,
--- review?, base? }. A review tours the changed symbols when no entry is given, and keeps its
+-- review?, base?, bases?, repos? }. A review tours the changed symbols when no entry is given, and keeps its
 -- notes in memory: they describe a change, not the code, so the repository store neither
 -- supplies nor receives them.
 -- Returns live, or nil and an error.
@@ -127,15 +127,18 @@ function M.new(request)
   if #entries == 0 and not auto and #overrides == 0 and not request.review then
     return nil, "no entry"
   end
-  local idx = ast.cached_index({ root = request.root, cache_dir = request.cache_dir })
+  local idx = ast.cached_index({ root = request.root, cache_dir = request.cache_dir, workspace = ast.workspace(request) })
   if request.on_index then request.on_index(idx) end
   local base, review_warnings = request.review and (request.base or "HEAD") or nil, nil
+  local review_repos = request.review_repos
   if base then
-    local found, more = require("code-tour.ast.changes").review(idx, base, entries, #overrides > 0)
+    local found, more, repos = require("code-tour.ast.changes").review(idx, base, entries, #overrides > 0,
+      request.bases)
     if not found then
       return nil, more
     end
-    entries, review_warnings = found, more
+    entries, review_warnings, review_repos = found, more, repos
+    base = #repos == 1 and repos[1].base or base
   end
   local current_entries, current_through, ops, missing = entries, through, overrides, {}
   if request.recipe then
@@ -172,6 +175,7 @@ function M.new(request)
       through = vim.deepcopy(saved.through or prep.through or {}), overrides = recipe_overrides, auto = auto or nil },
     store = request.store or (base and notes.new()) or require("code-tour.ast.store").new(idx, ast.options),
     review_base = base or request.review_base,
+    review_repos = review_repos, -- the repositories under review, each with its base (changes.lua)
     ids = {}, -- symbol -> "nK", stable for the tour's lifetime
     next_n = 0,
     snippets = {}, -- "nK" -> snippet (tour snippets and expanded ones)
@@ -613,12 +617,45 @@ function L:fill_command(cli, servername, token, n)
     vim.fn.shellescape(servername), token, self.detail)
 end
 
--- What a writer is told when the tour reviews a diff, else nil.
-function L:review_instruction()
-  if self.review_base then
-    return ("review against %s: explain what each box changed and why it matters (`git diff %s -- FILE`)")
-      :format(self.review_base, self.review_base)
+-- The repository holding a file and its review base. The base is nil when the tour reviews
+-- no diff there; both are nil for a file in no repository.
+function L:review_source(path)
+  local rel = self.idx:rel(path)
+  local root = rel:sub(1, 1) ~= "/" and self.idx:git_dir(rel) or nil
+  for _, repo in ipairs(root and self.review_repos or {}) do
+    if repo.root == root then
+      return root, repo.base, repo
+    end
   end
+  return root
+end
+
+-- What a writer is told when the tour reviews a diff, else nil. With `file`, only what
+-- concerns that file.
+function L:review_instruction(file)
+  if not self.review_base then
+    return nil
+  end
+  local task = "explain what each box changed and why it matters"
+  if not self.idx.workspace then
+    return ("review against %s: %s (`git diff %s -- FILE`)"):format(self.review_base, task, self.review_base)
+  end
+  local function command(repo, name)
+    return ("`git -C %s diff %s -- %s`"):format(vim.fn.shellescape(repo.root), repo.base, name)
+  end
+  if file then
+    local _, _, repo = self:review_source(self.idx:abs(file))
+    local _, inside = self.idx:git_dir(file)
+    return repo and ("review of %s against %s: %s (%s)"):format(repo.dir, repo.base, task, command(repo, inside)) or nil
+  end
+  local changed = vim.tbl_filter(function(repo)
+    return repo.files > 0
+  end, self.review_repos)
+  local out = { ("review across %d %s: %s"):format(#changed, #changed == 1 and "repository" or "repositories", task) }
+  for _, repo in ipairs(changed) do
+    out[#out + 1] = ("  %s against %s (%s)"):format(repo.dir, repo.base, command(repo, "FILE"))
+  end
+  return table.concat(out, "\n")
 end
 
 -- The outline (§9.2) with real statuses. ctx: { token, cli, servername }.

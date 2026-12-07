@@ -62,6 +62,7 @@ end
 -- Path aliases of the nearest tsconfig.json / jsconfig.json, read from the working directory
 -- of the index. Set by the index before extraction (see `configure`).
 local aliases = {}
+M.config_files = { "tsconfig.json", "tsconfig.base.json", "jsconfig.json" }
 
 local function strip_json_comments(raw)
   local out, i, n, quoted = {}, 1, #raw, false
@@ -90,11 +91,11 @@ local function strip_json_comments(raw)
   return (table.concat(out):gsub(",(%s*[}%]])", "%1"))
 end
 
--- `compilerOptions.paths` and `baseUrl` of the project root's config.
-function M.configure(root)
-  aliases = { paths = {}, digest = "" }
-  for _, name in ipairs({ "tsconfig.json", "tsconfig.base.json", "jsconfig.json" }) do
-    local fd = io.open(root .. "/" .. name, "r")
+-- `compilerOptions.paths` and `baseUrl` of the config in `dir`, or nil. `prefix` places
+-- the directory in the project.
+local function read_aliases(dir, prefix)
+  for _, name in ipairs(M.config_files) do
+    local fd = io.open(dir .. "/" .. name, "r")
     if fd then
       local raw = fd:read("*a")
       fd:close()
@@ -103,24 +104,45 @@ function M.configure(root)
       if options and (options.paths or options.baseUrl) then
         local base = vim.fs.normalize(options.baseUrl or "."):gsub("^%./", "")
         base = base == "." and "" or (base:gsub("/$", "") .. "/")
-        aliases.base = options.baseUrl and base or nil
+        local found = { prefix = prefix, dir = dir, paths = {}, base = options.baseUrl and base or nil,
+          digest = vim.fn.sha256(raw) }
         for pattern, targets in pairs(options.paths or {}) do
           local target = type(targets) == "table" and targets[1]
           if target then
-            aliases.paths[#aliases.paths + 1] = { pattern = pattern, target = base .. target:gsub("^%./", "") }
+            found.paths[#found.paths + 1] = { pattern = pattern, target = base .. target:gsub("^%./", "") }
           end
         end
-        table.sort(aliases.paths, function(a, b) return #a.pattern > #b.pattern end)
-        aliases.digest = vim.fn.sha256(raw)
-        return
+        table.sort(found.paths, function(x, y) return #x.pattern > #y.pattern end)
+        return found
       end
     end
   end
 end
 
+-- The aliases of the project root and of each workspace repository ({ dir, root }).
+function M.configure(root, repos)
+  aliases = {}
+  for _, repo in ipairs(repos or {}) do
+    aliases[#aliases + 1] = read_aliases(repo.root, repo.dir .. "/")
+  end
+  -- a nested repository wins over the one around it, and any over the project
+  table.sort(aliases, function(x, y) return #x.prefix > #y.prefix end)
+  aliases[#aliases + 1] = read_aliases(root, "")
+end
+
+local none = { prefix = "", paths = {}, digest = "" }
+local function aliases_of(file)
+  for _, scope in ipairs(aliases) do
+    if vim.startswith(file, scope.prefix) then
+      return scope
+    end
+  end
+  return none
+end
+
 -- Symbol IDs and relative imports depend on the path (and path aliases) as well as the source.
 function M.cache_identity(file)
-  return file .. "\0" .. (aliases.digest or "")
+  return file .. "\0" .. aliases_of(file).digest
 end
 
 -- An import specifier as a module name; a package outside the project is marked with `~`.
@@ -141,7 +163,8 @@ local function specifier(file, spec)
       target = "index"
     end
   else
-    for _, alias in ipairs(aliases.paths or {}) do
+    local scope = aliases_of(file)
+    for _, alias in ipairs(scope.paths) do
       local prefix, suffix = alias.pattern:match("^(.-)%*(.*)$")
       if prefix then
         if spec:sub(1, #prefix) == prefix and (suffix == "" or spec:sub(-#suffix) == suffix) then
@@ -154,11 +177,11 @@ local function specifier(file, spec)
         break
       end
     end
-    if not target and aliases.base and not spec:match("^@") then
-      local candidate = aliases.base .. spec
+    if not target and scope.base and not spec:match("^@") then
+      local candidate = scope.base .. spec
       for _, ext in ipairs(M.extensions) do
-        if vim.uv.fs_stat(aliases.root .. "/" .. candidate .. ext)
-            or vim.uv.fs_stat(aliases.root .. "/" .. candidate .. "/index" .. ext) then
+        if vim.uv.fs_stat(scope.dir .. "/" .. candidate .. ext)
+            or vim.uv.fs_stat(scope.dir .. "/" .. candidate .. "/index" .. ext) then
           target = candidate
           break
         end
@@ -167,14 +190,9 @@ local function specifier(file, spec)
     if not target then
       return "~" .. spec, true
     end
+    target = scope.prefix .. target
   end
   return M.module_name(target)
-end
-
-local configure = M.configure
-function M.configure(root)
-  configure(root)
-  aliases.root = root
 end
 
 local function field(node, name)

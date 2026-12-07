@@ -5,7 +5,7 @@ Interactive code tours in Neovim, written by Claude or Codex. The agent picks th
 - Dim highlights mark every prepared snippet. The focused one gets a stronger highlight and an explanation box above it.
 - `<leader>aj` / `ak` walk the route, following the calls that matter. Calls you can skip are marked, and you can open them with `<leader>ad`.
 - `<leader>ar` asks about a box. `<leader>ae` explains any selected code. Replies land in the tour.
-- Review mode shows a git diff with its explanation; `code-tour ast --review` tours the changed functions. Saved tours are revalidated against your current code.
+- Review mode shows a git diff with its explanation; `code-tour ast --review` tours the changed functions, of several repositories at once with `--repo PATH --repo PATH`. Saved tours are revalidated against your current code.
 
 ## Requirements
 
@@ -93,7 +93,7 @@ In Neovim, run `:CodeTourAst` at the cursor, `:CodeTourDetail detailed` to chang
 
 ### Projects of several repositories, and their worktrees
 
-For several git repositories under one directory that is not itself a repository, opt in with `workspace` hooks in setup; nothing changes while they are unset. `repos(root)` makes AST tours span the repositories it returns, `repo(path, root)` (for example `require("code-tour.workspace").git_root`) makes review work from that root, `relocate(repo, ctx)` says where a saved tour's repository lives now, and `main(root)` marks a root as a worktree of a main copy: the worktree stays the tour root, uses its own repositories and falls back to the main copy's for the rest, shares the main copy's `.code-tour` notes, and saved tours prefer its copy of each repository. The headless CLI loads the same hooks from a Lua file named by `CODE_TOUR_CONFIG` (returning `{ ast = ..., workspace = ... }`). See `SPEC-workspace.md`.
+For several git repositories under one directory that is not itself a repository, opt in with `workspace` hooks in setup; nothing changes while they are unset. `repos(root)` makes AST tours span the repositories it returns, `repo(path, root)` (for example `require("code-tour.workspace").git_root`) makes the review of an authored tour work from that root (an AST review needs no hook), `relocate(repo, ctx)` says where a saved tour's repository lives now, and `main(root)` marks a root as a worktree of a main copy: the worktree stays the tour root, uses its own repositories and falls back to the main copy's for the rest, shares the main copy's `.code-tour` notes, and saved tours prefer its copy of each repository. The headless CLI loads the same hooks from a Lua file named by `CODE_TOUR_CONFIG` (returning `{ ast = ..., workspace = ... }`). See `SPEC-workspace.md`.
 
 An agent can inspect the current code with `code-tour explain`, `flow`, `callers`, `impact`, `path`, or `search`. Use `code-tour brief N --tour T` for the code, interfaces, and fill command for one live snippet, and `code-tour --fill N --tour T --model M` to record the model that wrote it.
 

@@ -17,16 +17,60 @@ local function fields(out)
   return list
 end
 
--- Files under one checkout that differ from the base: { rel, path, old_path?, deleted? }.
-local function changed_files(idx, checkout, base)
-  assert(git(checkout.root, "rev-parse", "--verify", "--quiet", base .. "^{commit}").code == 0,
-    "Invalid review base: " .. base)
+local function has_revision(root, ref)
+  return git(root, "rev-parse", "--verify", "--quiet", ref .. "^{commit}").code == 0
+end
+
+-- The repositories to review, { dir, root, prefix, base, files }, and what is left out and why.
+-- `bases` gives single repositories (by directory or name) another base than `base`.
+-- A shared base that only some repositories have leaves the others out, with a warning.
+local function repositories(idx, base, bases)
+  local checkouts = idx:search_places()
+  assert(#checkouts > 0, "Review requires a Git repository")
+  local own = {}
+  for name, ref in pairs(bases or {}) do
+    local function matching(key)
+      return vim.tbl_filter(function(checkout)
+        return key(checkout) == name
+      end, checkouts)
+    end
+    local found = matching(function(c) return (c.prefix:gsub("/$", "")) end)
+    if #found == 0 then
+      found = matching(function(c) return vim.fs.basename(c.root) end)
+    end
+    assert(#found == 1, (#found == 0 and "No repository named " or "Several repositories are named ") .. name)
+    assert(has_revision(found[1].root, ref), ("Invalid review base: %s (in %s)"):format(ref, name))
+    own[found[1].root] = ref
+  end
+  local out, skipped = {}, {}
+  for _, checkout in ipairs(checkouts) do
+    local dir = checkout.prefix:gsub("/$", "")
+    local ref = own[checkout.root] or base
+    if own[checkout.root] or has_revision(checkout.root, ref) then
+      out[#out + 1] = { dir = dir, root = checkout.root, prefix = checkout.prefix, base = ref, files = 0 }
+    else
+      skipped[#skipped + 1] = ("not reviewed: %s has no revision %s (pass --base %s=REF)"):format(dir, ref, dir)
+    end
+  end
+  assert(#out > 0, "Invalid review base: " .. base)
+  for _, repo in ipairs(idx.workspace and idx.workspace.repos or {}) do
+    if not idx:git_dir(repo.dir .. "/") then
+      skipped[#skipped + 1] = ("not reviewed: %s is not a Git repository"):format(repo.dir)
+    end
+  end
+  return out, skipped
+end
+
+-- Files under one checkout that differ from its base: { rel, path, old_path?, deleted? }.
+local function changed_files(idx, checkout)
+  local base = checkout.base
   local diff = git(checkout.root, "diff", "--find-renames", "--relative", "--name-status", "-z", base)
   assert(diff.code == 0, diff.stderr)
   local out, seen = {}, {}
   local function add(path, old_path, deleted)
     local rel = checkout.prefix .. path
-    if not seen[rel] then
+    -- a repository inside this one reports its own changes
+    if not seen[rel] and idx:git_dir(rel .. "/") == checkout.root then
       seen[rel] = true
       out[#out + 1] = { rel = rel, path = path, old_path = old_path, deleted = deleted }
     end
@@ -115,7 +159,7 @@ local function range_text(a, b)
   return a == b and tostring(a) or (a .. "-" .. b)
 end
 
-local function file_changes(idx, checkout, base, file, entries, uncovered)
+local function file_changes(idx, checkout, file, entries, uncovered)
   if file.deleted then
     uncovered[#uncovered + 1] = file.rel .. " (deleted)"
     return
@@ -126,7 +170,7 @@ local function file_changes(idx, checkout, base, file, entries, uncovered)
   end
   local old = ""
   if file.old_path then
-    local shown = git(checkout.root, "show", base .. ":./" .. file.old_path)
+    local shown = git(checkout.root, "show", checkout.base .. ":./" .. file.old_path)
     old = shown.code == 0 and shown.stdout or ""
   end
   if text:find("\0", 1, true) then
@@ -168,45 +212,62 @@ local function file_changes(idx, checkout, base, file, entries, uncovered)
   local found = vim.tbl_keys(touched)
   table.sort(found, function(x, y) return x.first < y.first end)
   for _, sym in ipairs(found) do
-    entries[#entries + 1] = sym.id
+    entries[#entries + 1] = { id = sym.id, file = file.rel, range = range_text(sym.first, sym.last) }
   end
   if #outside > 0 then
     uncovered[#uncovered + 1] = file.rel .. ":" .. table.concat(outside, ", ")
   end
 end
 
--- Returns { entries = symbol ids, uncovered = descriptions, files = count }.
-function M.collect(idx, base)
-  local checkouts = idx:search_places()
-  assert(#checkouts > 0, "Review requires a Git repository")
-  local entries, uncovered, files = {}, {}, 0
-  for _, checkout in ipairs(checkouts) do
-    for _, file in ipairs(changed_files(idx, checkout, base)) do
-      files = files + 1
-      file_changes(idx, checkout, base, file, entries, uncovered)
+-- Returns { entries = symbol ids, uncovered = descriptions, files = count, repos, skipped }.
+function M.collect(idx, base, bases)
+  local repos, skipped = repositories(idx, base, bases)
+  local found, uncovered, files = {}, {}, 0
+  for _, repo in ipairs(repos) do
+    for _, file in ipairs(changed_files(idx, repo)) do
+      files, repo.files = files + 1, repo.files + 1
+      file_changes(idx, repo, file, found, uncovered)
     end
   end
-  return { entries = entries, uncovered = uncovered, files = files }
+  local entries = {}
+  for _, entry in ipairs(found) do
+    -- two repositories may declare the same qualified name; only one of them can be toured by it
+    local sym = idx:symbol(entry.id)
+    if sym and sym.file == entry.file then
+      entries[#entries + 1] = entry.id
+    else
+      uncovered[#uncovered + 1] = ("%s:%s (%s is also declared in %s)"):format(entry.file, entry.range, entry.id,
+        sym and sym.file or "?")
+    end
+  end
+  return { entries = entries, uncovered = uncovered, files = files, repos = repos, skipped = skipped }
 end
 
--- The entries of a review (the given ones, else the changed symbols) and the warnings to
--- print. Returns entries, warnings, or nil and why there is nothing to tour.
-function M.review(idx, base, entries, has_overrides)
-  local found = M.collect(idx, base)
-  local warnings = {}
+-- The entries of a review (the given ones, else the changed symbols), the warnings to print
+-- and the repositories reviewed, or nil and why there is nothing to tour.
+function M.review(idx, base, entries, has_overrides, bases)
+  local found = M.collect(idx, base, bases)
+  local warnings = vim.list_extend({}, found.skipped)
   for _, item in ipairs(found.uncovered) do
     warnings[#warnings + 1] = "changed outside any symbol: " .. item
   end
   if entries and #entries > 0 then
-    return entries, warnings
+    return entries, warnings, found.repos
   end
   if found.files == 0 then
-    return nil, "nothing changed since " .. base
+    local bases_used = {}
+    for _, repo in ipairs(found.repos) do
+      if not vim.tbl_contains(bases_used, repo.base) then
+        bases_used[#bases_used + 1] = repo.base
+      end
+    end
+    return nil, table.concat(vim.list_extend({ "nothing changed since " .. table.concat(bases_used, ", ") },
+      found.skipped), "; ")
   end
   if #found.entries == 0 and not has_overrides then
     return nil, "no changed symbol the AST covers (" .. table.concat(found.uncovered, "; ") .. ")"
   end
-  return found.entries, warnings
+  return found.entries, warnings, found.repos
 end
 
 return M

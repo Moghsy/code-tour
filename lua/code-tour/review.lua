@@ -1,11 +1,12 @@
 local M = {}
 
-function M.prepare(stop, root, base)
+-- gitroot: the repository holding the file, when the caller knows it (an AST tour does).
+function M.prepare(stop, root, base, gitroot)
   local old, offset = stop.old, stop.start - 1
   local explicit = old ~= nil
   if old == nil then
     -- the workspace.repo hook names the repository of a file when the tour root is not one
-    local gitroot = require("code-tour.workspace").repo_of(stop.path, root)
+    gitroot = gitroot or require("code-tour.workspace").repo_of(stop.path, root)
     if not gitroot then
       local top = vim.system({ "git", "rev-parse", "--show-toplevel" }, { cwd = root, text = true }):wait()
       assert(top.code == 0, "Review requires a Git repository or explicit old text")

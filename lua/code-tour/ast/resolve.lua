@@ -1,4 +1,4 @@
--- Resolution (SPEC-ast-graph §5): types of names, receivers and members; overloads;
+-- Resolution (specs/ast-graph.md §5): types of names, receivers and members; overloads;
 -- dispatch to implementations; the symbol graph's edges.
 --
 -- Confidence (§3.4): EXTRACTED when every step followed the language's scoping rules from

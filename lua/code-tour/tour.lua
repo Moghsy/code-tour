@@ -186,7 +186,7 @@ local function decorate(stop, box, layout)
             and done[edge_key(owner.path .. ":" .. owner.start .. "-" .. owner["end"], site)] or nil
           local is_folded = call.next == true and not current and not finished
             and folded[edge_key(owner.path .. ":" .. owner.start .. "-" .. owner["end"], site)] or nil
-          -- `main` only marks a gold call: a main-flow edge is always walked (SPEC-ast-graph
+          -- `main` only marks a gold call: a main-flow edge is always walked (specs/ast-graph.md
           -- §3.7), so a stray `main` on an optional call draws no ★.
           add_badge({ range = range, next_call = call.next, current = current,
             done = finished, folded = is_folded, main = call.next == true and call.main == true or nil })
@@ -1028,7 +1028,7 @@ function M.graph()
   return { path = path, nodes = #graph.nodes, links = #graph.links }
 end
 
--- Write the project's symbol graph (SPEC-ast-graph §15) and return its path.
+-- Write the project's symbol graph (specs/ast-graph.md §15) and return its path.
 function M.concepts(opts)
   return require("code-tour.ast").concepts(opts)
 end
@@ -1041,13 +1041,13 @@ function M.code_graph(opts)
   return require("code-tour.ast").code_graph(opts)
 end
 
--- The outline of an AST-backed tour, without opening it (SPEC-ast-graph §9.1, --dry-run).
+-- The outline of an AST-backed tour, without opening it (specs/ast-graph.md §9.1, --dry-run).
 function M.ast_outline(request)
   request = request or {}
   return require("code-tour.ast").outline(request.entries, request)
 end
 
--- AST-backed tours (SPEC-ast-graph phase 3) ------------------------------------------
+-- AST-backed tours (specs/ast-graph.md phase 3) ------------------------------------------
 -- s.ast is the live tour (ast/live.lua): the L3 state the stops are projected from.
 -- Boxes carry `anchor` ("n1", "n1.r2") and `address`; fills, `ad` on lazy sites,
 -- selections and detail changes go through it and update the stops in place.

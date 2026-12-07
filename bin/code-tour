@@ -401,7 +401,7 @@ def read_stops(args):
     if getattr(args, 'markdown', False):
         return text
     if getattr(args, 'fill', None) and re.fullmatch(r'n\d+', args.fill) and not text.lstrip().startswith(('{', '[')):
-        # AST fills are Markdown, one section per box (SPEC-ast-graph §9.3)
+        # AST fills are Markdown, one section per box (specs/ast-graph.md §9.3)
         return text
     try:
         return json.loads(text)
@@ -747,7 +747,7 @@ def repositories(parser, paths):
 def ast_main(argv):
     parser = argparse.ArgumentParser(
         prog='code-tour ast',
-        description='Build an AST-backed tour (SPEC-ast-graph.md)')
+        description='Build an AST-backed tour (specs/ast-graph.md)')
     parser.add_argument('entries', nargs='*', help="Entry symbols: 'Type#method', 'Type#method(Params)', 'Type.method', a type, or path:line")
     parser.add_argument('--auto', action='store_true', help='Choose entries from project structure')
     parser.add_argument('--stale', action='store_true', help='Entries are the symbols whose stored explanations are stale (see `analyze kb`), callee first; fresh notes are reused')
@@ -926,7 +926,7 @@ def override_arguments(parser):
 
 
 def adjust_main(argv):
-    parser = argparse.ArgumentParser(prog='code-tour adjust', description='Change a live AST tour (SPEC-ast-graph §9.6, §10)')
+    parser = argparse.ArgumentParser(prog='code-tour adjust', description='Change a live AST tour (specs/ast-graph.md §9.6, §10)')
     parser.add_argument('--tour', required=True, help='Tour identity from the outline header')
     parser.add_argument('--detail', choices=('overview', 'normal', 'detailed', 'exhaustive'))
     parser.add_argument('--pane', help='Neovim socket path (or, under Herdr, a pane id or session/pane)')

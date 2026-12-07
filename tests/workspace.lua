@@ -1,4 +1,4 @@
--- SPEC-workspace.md: projects of several git repositories under a root that is not one, and
+-- specs/workspace.md: projects of several git repositories under a root that is not one, and
 -- worktrees of such a project. Every behaviour is opt-in through `workspace` hooks.
 --   nvim --headless --clean -u NONE -l tests/workspace.lua
 local plugin = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")

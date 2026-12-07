@@ -1,4 +1,4 @@
--- Requests from the editor to the agent for AST tours (SPEC-ast-graph §9.5). Each
+-- Requests from the editor to the agent for AST tours (specs/ast-graph.md §9.5). Each
 -- carries only the outline lines it concerns and the fill command, never the full tour,
 -- and never a path, line or column to send back: the agent answers by box id.
 local M = {}

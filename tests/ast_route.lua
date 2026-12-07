@@ -1,4 +1,4 @@
--- SPEC-ast-graph §8: the agent's route (success path facts, forks, carriers, effects, sinks,
+-- specs/ast-graph.md §8: the agent's route (success path facts, forks, carriers, effects, sinks,
 -- gaps, hand-offs, --through, the cap, completeness at every detail); labels; effective
 -- rating; only the main flow walked; offer cutoffs; budget order; changing detail without
 -- re-rating; dispatch with construction tracking. The plugin never rates a call itself:

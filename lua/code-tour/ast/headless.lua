@@ -18,7 +18,7 @@ if languages then
 end
 
 -- CODE_TOUR_CONFIG: a Lua file returning { ast = {...}, workspace = {...} }, the same tables as
--- setup() takes, so the CLI sees the workspace hooks (SPEC-workspace.md §6). Unset, nothing loads.
+-- setup() takes, so the CLI sees the workspace hooks (specs/workspace.md §6). Unset, nothing loads.
 if vim.env.CODE_TOUR_CONFIG and vim.env.CODE_TOUR_CONFIG ~= "" then
   local loaded, err = pcall(function()
     local config = assert(loadfile(vim.fn.expand(vim.env.CODE_TOUR_CONFIG)))()

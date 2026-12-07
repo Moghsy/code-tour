@@ -1,4 +1,4 @@
--- SPEC-ast-graph §8.6, §10, §11.2: live detail changes. The main flow (walk calls) is the
+-- specs/ast-graph.md §8.6, §10, §11.2: live detail changes. The main flow (walk calls) is the
 -- same at every detail and ratings are never recomputed; extras enter and leave per the
 -- offer cutoffs; boxes refine along nested boundaries (every finer box inside one
 -- coarser box, unsplit boxes keep their address); each box shows its body for the new

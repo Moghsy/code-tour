@@ -1,4 +1,4 @@
--- Projection of a live AST tour to stops (SPEC-ast-graph §3.7, L3 -> L4): the input
+-- Projection of a live AST tour to stops (specs/ast-graph.md §3.7, L3 -> L4): the input
 -- `stops.normalize` takes, so the renderer, walk, zoom, picker and tree view work on an
 -- AST tour unchanged.
 --

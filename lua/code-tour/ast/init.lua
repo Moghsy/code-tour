@@ -1,4 +1,4 @@
--- AST-backed code representation (SPEC-ast-graph.md). Phase 1: extraction, the
+-- AST-backed code representation (specs/ast-graph.md). Phase 1: extraction, the
 -- project index, resolution and the persisted symbol graph. Phase 2: regions (§7),
 -- the route (§8) and the outline as a dry run.
 local M = {}

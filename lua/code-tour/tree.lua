@@ -62,7 +62,7 @@ local function indent(item, prefix, spans)
 end
 
 -- One snippet as a rounded box: title, the snippet's gist when one is written (AST tours,
--- SPEC-ast-graph §10), then its location. The bottom edge gets a tee when branches hang
+-- specs/ast-graph.md §10), then its location. The bottom edge gets a tee when branches hang
 -- below it.
 local function box(node, title, mark, current, has_children)
   title = (mark ~= "" and mark .. " " or "") .. title

@@ -72,9 +72,9 @@ opts = {
 }
 ```
 
-`agent` controls how questions and explain requests get back to your agent. Without Herdr, set `"clipboard"` (or `"auto"`, which falls back to it) to copy the prompt for pasting into the agent. A custom `send` function can use tmux, a terminal API or anything else. Every key action, the agent backends and the remaining options are in [SPEC-old.md](SPEC-old.md#configuration).
+`agent` controls how questions and explain requests get back to your agent. Without Herdr, set `"clipboard"` (or `"auto"`, which falls back to it) to copy the prompt for pasting into the agent. A custom `send` function can use tmux, a terminal API or anything else. Every key action, the agent backends and the remaining options are in [specs/core.md](specs/core.md#configuration).
 
-The commands, tour format and saved tours are also in [SPEC-old.md](SPEC-old.md). A proposed state-machine view is in [SPEC-state-machine.md](SPEC-state-machine.md), and AST-backed tours (code representation, extraction, routing, streaming) in [SPEC-ast-graph.md](SPEC-ast-graph.md).
+The commands, tour format and saved tours are also in [specs/core.md](specs/core.md), and AST-backed tours (code representation, extraction, routing, streaming) in [specs/ast-graph.md](specs/ast-graph.md).
 
 ## AST-backed tours
 
@@ -93,7 +93,7 @@ In Neovim, run `:CodeTourAst` at the cursor, `:CodeTourDetail detailed` to chang
 
 ### Projects of several repositories, and their worktrees
 
-For several git repositories under one directory that is not itself a repository, opt in with `workspace` hooks in setup; nothing changes while they are unset. `repos(root)` makes AST tours span the repositories it returns, `repo(path, root)` (for example `require("code-tour.workspace").git_root`) makes the review of an authored tour work from that root (an AST review needs no hook), `relocate(repo, ctx)` says where a saved tour's repository lives now, and `main(root)` marks a root as a worktree of a main copy: the worktree stays the tour root, uses its own repositories and falls back to the main copy's for the rest, shares the main copy's `.code-tour` notes, and saved tours prefer its copy of each repository. The headless CLI loads the same hooks from a Lua file named by `CODE_TOUR_CONFIG` (returning `{ ast = ..., workspace = ... }`). See `SPEC-workspace.md`.
+For several git repositories under one directory that is not itself a repository, opt in with `workspace` hooks in setup; nothing changes while they are unset. `repos(root)` makes AST tours span the repositories it returns, `repo(path, root)` (for example `require("code-tour.workspace").git_root`) makes the review of an authored tour work from that root (an AST review needs no hook), `relocate(repo, ctx)` says where a saved tour's repository lives now, and `main(root)` marks a root as a worktree of a main copy: the worktree stays the tour root, uses its own repositories and falls back to the main copy's for the rest, shares the main copy's `.code-tour` notes, and saved tours prefer its copy of each repository. The headless CLI loads the same hooks from a Lua file named by `CODE_TOUR_CONFIG` (returning `{ ast = ..., workspace = ... }`). See `specs/workspace.md`.
 
 An agent can inspect the current code with `code-tour explain`, `flow`, `callers`, `impact`, `path`, or `search`. Use `code-tour brief N --tour T` for the code, interfaces, and fill command for one live snippet, and `code-tour --fill N --tour T --model M` to record the model that wrote it.
 
@@ -118,7 +118,7 @@ XDG_STATE_HOME=/tmp/code-tour-tests nvim --clean --headless -l tests/run.lua
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_cli.py
 ```
 
-The other test files are listed in [SPEC-old.md](SPEC-old.md#tests). No test calls a live model.
+The other test files are listed in [specs/core.md](specs/core.md#tests). No test calls a live model.
 
 ## License
 

@@ -1,4 +1,4 @@
--- `ad` on lazy sites and selections on a live AST tour (SPEC-ast-graph §7, §9.5):
+-- `ad` on lazy sites and selections on a live AST tour (specs/ast-graph.md §7, §9.5):
 -- ast/expand.lua at unit level, then through the editor (tour.ast_tour, expand_call,
 -- explain_range, fill).
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")

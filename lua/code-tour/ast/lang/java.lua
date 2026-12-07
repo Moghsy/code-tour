@@ -1,4 +1,4 @@
--- Java backend (SPEC-ast-graph §4.1–4.2). Two passes over one file:
+-- Java backend (specs/ast-graph.md §4.1–4.2). Two passes over one file:
 --   declarations: package, imports, types, fields, methods (bodies remembered, not entered)
 --   bodies:       scoped locals with definitions and uses, sites with receiver
 --                 descriptors, statement trees, metrics

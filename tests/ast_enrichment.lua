@@ -1,4 +1,4 @@
--- SPEC-ast-graph §6, §8.1, §9.6 and §14: entry candidates, overrides and
+-- specs/ast-graph.md §6, §8.1, §9.6 and §14: entry candidates, overrides and
 -- agent-supplied snippets in the deterministic outline.
 --   nvim --clean --headless -l tests/ast_enrichment.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")

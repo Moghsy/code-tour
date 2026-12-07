@@ -1,4 +1,4 @@
--- SPEC-ast-graph §4: both extraction passes, and the project index (§4.3).
+-- specs/ast-graph.md §4: both extraction passes, and the project index (§4.3).
 --   nvim --clean --headless -l tests/ast_extract.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")
 local check, eq = t.check, t.eq

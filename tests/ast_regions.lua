@@ -1,4 +1,4 @@
--- SPEC-ast-graph §7: region selection per detail level; exact coverage; addresses; guard
+-- specs/ast-graph.md §7: region selection per detail level; exact coverage; addresses; guard
 -- runs; beats; arm recursion; runts; nesting across levels; selection mapping.
 --   nvim --clean --headless -l tests/ast_regions.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")

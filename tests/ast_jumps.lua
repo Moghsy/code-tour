@@ -1,4 +1,4 @@
--- Jumps (SPEC-ast-graph §8.3.1): route edges the code does not call, to symbols, types and
+-- Jumps (specs/ast-graph.md §8.3.1): route edges the code does not call, to symbols, types and
 -- ranges (in another repository too, §14), and tours that start in an added range.
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")
 local check, eq = t.check, t.eq

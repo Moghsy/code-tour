@@ -1,4 +1,4 @@
--- The route (SPEC-ast-graph §8): entries, the agent's flow, labels and ratings, and the
+-- The route (specs/ast-graph.md §8): entries, the agent's flow, labels and ratings, and the
 -- projection of one rated tree onto a detail level (cutoffs, budget, modes).
 --
 -- The plugin never decides what matters: the agent supplies the route as edges

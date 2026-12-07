@@ -500,7 +500,7 @@ class RPCIntegrationTests(unittest.TestCase):
 
 
 class CodeGraphTests(unittest.TestCase):
-    """SPEC-ast-graph §15: `code-tour codegraph` over the Java fixture, headless."""
+    """specs/ast-graph.md §15: `code-tour codegraph` over the Java fixture, headless."""
 
     @classmethod
     def setUpClass(cls):
@@ -547,7 +547,7 @@ class CodeGraphTests(unittest.TestCase):
 
 
 class AstDryRunTests(unittest.TestCase):
-    """SPEC-ast-graph §9.1–9.2, phase 2: `code-tour ast --dry-run` prints the outline, headless."""
+    """specs/ast-graph.md §9.1–9.2, phase 2: `code-tour ast --dry-run` prints the outline, headless."""
 
     @classmethod
     def setUpClass(cls):
@@ -775,7 +775,7 @@ class PythonAstCliTests(unittest.TestCase):
 
 
 class AstTourTests(unittest.TestCase):
-    """SPEC-ast-graph §9.1–9.4, §10, §16, phase 3: `code-tour ast` against a live editor socket,
+    """specs/ast-graph.md §9.1–9.4, §10, §16, phase 3: `code-tour ast` against a live editor socket,
     Markdown and JSON `--fill`, and `code-tour adjust --detail`."""
 
     @classmethod

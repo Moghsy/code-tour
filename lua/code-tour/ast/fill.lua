@@ -1,4 +1,4 @@
--- Fills for AST snippets (SPEC-ast-graph §9.3–9.4): the agent's notes, one section per
+-- Fills for AST snippets (specs/ast-graph.md §9.3–9.4): the agent's notes, one section per
 -- box, parsed and written to the note store (§3.5, §11.1).
 --
 --   fill.parse(payload, default_n) -> { {n, box, gist, body?, heading} … }

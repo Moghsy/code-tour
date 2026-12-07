@@ -1,4 +1,4 @@
--- SPEC-ast-graph §5: every resolution rule with its confidence and `via`, and the
+-- specs/ast-graph.md §5: every resolution rule with its confidence and `via`, and the
 -- symbol graph's edges (§3.4).
 --   nvim --clean --headless -l tests/ast_resolve.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")

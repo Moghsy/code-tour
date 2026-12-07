@@ -1,4 +1,4 @@
--- `ad` on lazy sites and selections on a live AST tour (SPEC-ast-graph §7, §9.5, §3.7).
+-- `ad` on lazy sites and selections on a live AST tour (specs/ast-graph.md §7, §9.5, §3.7).
 --
 --   lazy(live, anchor)          -> sn, stop_input, needs_writing
 --   rebuild(live, sn)           -> sn (an expanded snippet re-selected at live.detail)

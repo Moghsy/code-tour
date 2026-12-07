@@ -1,4 +1,4 @@
--- SPEC-ast-graph §9.1, §9.4, §10 (the ast_stream row of §17, `ad` aside): the skeleton
+-- specs/ast-graph.md §9.1, §9.4, §10 (the ast_stream row of §17, `ad` aside): the skeleton
 -- first, with badges and the route before any fill and fresh store notes shown at once;
 -- pending snippets in walk order; partial and repeated fills; the reader never moved by
 -- a fill; a fill refused after a source edit while another snippet still fills; JSON

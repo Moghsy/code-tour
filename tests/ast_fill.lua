@@ -1,4 +1,4 @@
--- SPEC-ast-graph §9.3–9.4: fills for AST snippets. The parser (Markdown sections and
+-- specs/ast-graph.md §9.3–9.4: fills for AST snippets. The parser (Markdown sections and
 -- JSON, the gist as the first paragraph, `## n1 r2` addressing, errors) and fill.apply on
 -- a live tour (validation before any write, unknown boxes, stale refusal, other detail
 -- levels, the result's ready/remaining lists).

@@ -1,4 +1,4 @@
--- The derived tour (SPEC-ast-graph §3.6) and its outline (§9.2), for `code-tour ast
+-- The derived tour (specs/ast-graph.md §3.6) and its outline (§9.2), for `code-tour ast
 -- --dry-run`: snippets with their regions and sites, the route, gaps, sinks and forks.
 -- Nothing is opened and no notes exist yet (phases 3 and 4), so every box is "to write".
 local regions = require("code-tour.ast.regions")

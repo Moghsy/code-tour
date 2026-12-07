@@ -1,5 +1,5 @@
 -- Projects made of several git repositories under one root that is not itself a repository
--- (SPEC-workspace.md). Everything here is opt-in: with no hook set, every function answers
+-- (specs/workspace.md). Everything here is opt-in: with no hook set, every function answers
 -- "not configured" and the callers behave exactly as before.
 --
 --   require("code-tour").setup({ workspace = {

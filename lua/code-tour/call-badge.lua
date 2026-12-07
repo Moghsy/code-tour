@@ -99,7 +99,7 @@ function M.highlight()
   end
   soft("CodeTourCall", err, 0.45)                 -- optional call
   solid("CodeTourNextCall", warn)                 -- later gold call
-  -- Main flow (SPEC-ast-graph §10): a stronger gold, the theme's warning pulled toward a
+  -- Main flow (specs/ast-graph.md §10): a stronger gold, the theme's warning pulled toward a
   -- deep amber, so it stands apart from the other gold calls even before the ★ is read.
   solid("CodeTourMainCall", blend(warn, 0xff9e00, 0.6))
   set("CodeTourMainLabel", { fg = blend(warn, 0xff9e00, 0.6), bold = true })

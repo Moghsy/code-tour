@@ -64,7 +64,7 @@ project index is a *workspace index*:
   from the root's for a repository without any.
 
 `code-tour ast --review --repo PATH…` makes such a workspace for one tour, whatever the hooks say
-(`workspace.of`, SPEC-ast-graph §9.1).
+(`workspace.of`, ast-graph.md §9.1).
 
 ## 3. Saved tours that relocate
 
@@ -77,7 +77,7 @@ Explicit overrides always win.
 
 ## 4. Review without a repository at the tour root
 
-An AST tour knows the repository of each of its files, so its review (SPEC-ast-graph §9.1) needs no
+An AST tour knows the repository of each of its files, so its review (ast-graph.md §9.1) needs no
 hook. For other tours, `review.prepare` asks `repo(stop.path, root)` first. A returned root is used as the git
 top level for `git show`, rename detection and base validation. If the hook is unset or
 returns `nil`, the old lookup (`git rev-parse --show-toplevel` in the tour root) runs and fails

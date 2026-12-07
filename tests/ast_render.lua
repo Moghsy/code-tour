@@ -1,4 +1,4 @@
--- Renderer marks for AST-backed tours (SPEC-ast-graph §10): ★ CodeTourMainCall badges on the
+-- Renderer marks for AST-backed tours (specs/ast-graph.md §10): ★ CodeTourMainCall badges on the
 -- main flow, gap badges with their reason, and gists in the tree view.
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")
 vim.o.lines, vim.o.columns = 50, 140

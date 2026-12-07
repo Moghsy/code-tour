@@ -1,4 +1,4 @@
--- `code-tour ast --review` (SPEC-ast-graph §9.1): changed symbols become the entries,
+-- `code-tour ast --review` (specs/ast-graph.md §9.1): changed symbols become the entries,
 -- changes outside them are warnings, the editor shows the diff and the store is untouched.
 --   nvim --clean --headless -l tests/ast_review.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")

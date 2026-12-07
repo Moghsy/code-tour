@@ -1,6 +1,6 @@
 # AST tour protocol and knowledge queries
 
-The plugin checkout contains the full protocol in `SPEC-ast-graph.md`. See §8.6 for detail and ratings, §9 for agent fills and overrides, §12 for examples, §13 for knowledge queries, and §16 for the command and option table.
+The plugin checkout contains the full protocol in `specs/ast-graph.md`. See §8.6 for detail and ratings, §9 for agent fills and overrides, §12 for examples, §13 for knowledge queries, and §16 for the command and option table.
 
 ## Write AST-backed tours
 

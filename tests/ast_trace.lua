@@ -1,4 +1,4 @@
--- Line values of a requested example on a live AST tour (SPEC-ast-graph §12.4).
+-- Line values of a requested example on a live AST tour (specs/ast-graph.md §12.4).
 --   nvim --clean --headless -l tests/ast_trace.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")
 local check, eq = t.check, t.eq

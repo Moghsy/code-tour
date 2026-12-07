@@ -1,4 +1,4 @@
--- SPEC-ast-graph §3.7: projection of a live AST tour to stops. Snippets become stops
+-- specs/ast-graph.md §3.7: projection of a live AST tour to stops. Snippets become stops
 -- with anchors, selected regions nested parts, walk edges gold calls with main and
 -- level, lazy edges lazy calls with their reason, ref edges nothing; every projected
 -- payload passes stops.normalize, callsites read as the badge text, boxes without notes

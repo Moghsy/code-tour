@@ -1,5 +1,5 @@
 -- `code-tour ast --review` over several repositories: named with `repos`, or a workspace's
--- (SPEC-ast-graph §9.1, SPEC-workspace §4).
+-- (specs/ast-graph.md §9.1, specs/workspace.md §4).
 --   nvim --clean --headless -l tests/ast_review_repos.lua
 local t = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/ast_common.lua")
 local check, eq = t.check, t.eq

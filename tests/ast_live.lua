@@ -1,4 +1,4 @@
--- Live AST tours across structural changes (SPEC-ast-graph §3.5, §7, §8.6, §9.4–9.5):
+-- Live AST tours across structural changes (specs/ast-graph.md §3.5, §7, §8.6, §9.4–9.5):
 -- box ids handed out before a selection split keep naming the same boxes; a source edit
 -- withholds the snippet's notes and refuses structural operations without leaving the
 -- live tour and the shown stops out of step; stops outside the AST projection survive a

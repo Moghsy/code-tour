@@ -1,4 +1,4 @@
--- Region selection (SPEC-ast-graph §7): a symbol's statement tree becomes the regions
+-- Region selection (specs/ast-graph.md §7): a symbol's statement tree becomes the regions
 -- that carry explanation boxes. Deterministic; computed from the coarsest detail to the
 -- finest, each finer level only adding boundaries inside the regions of the coarser one.
 --

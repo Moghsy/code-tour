@@ -1,4 +1,4 @@
--- A live AST-backed tour (SPEC-ast-graph §3.6, §9, §10): the L3 state behind the stops
+-- A live AST-backed tour (specs/ast-graph.md §3.6, §9, §10): the L3 state behind the stops
 -- the editor shows. It keeps the rated tree (so detail changes never re-rate, §8.6), the
 -- tour at the current detail, stable snippet ids, region fingerprints and the note store
 -- interface, and turns them into stops (project.lua) and outline text.

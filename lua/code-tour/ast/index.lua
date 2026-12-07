@@ -1,4 +1,4 @@
--- The project index (SPEC-ast-graph §4.3): which files belong to the project, their
+-- The project index (specs/ast-graph.md §4.3): which files belong to the project, their
 -- extracted facts (cached by git blob SHA), and on-demand discovery of the files that
 -- declare a type, its subtypes, or a method name.
 local deadline = require("code-tour.ast.deadline")
@@ -384,7 +384,7 @@ function Index:reset()
   end
 end
 
--- A checkout outside the project that an agent range names (SPEC-ast-graph §14): it joins
+-- A checkout outside the project that an agent range names (specs/ast-graph.md §14): it joins
 -- repo_list under the reserved directory `@NAME`, so abs/rel/git_dir/head_of work on its
 -- files as on a workspace repository's. Its files are not indexed (no symbols, no graph).
 -- repo: { dir, root } from a stored range spec, or nil to derive it from `path`.

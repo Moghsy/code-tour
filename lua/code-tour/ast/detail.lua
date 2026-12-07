@@ -1,4 +1,4 @@
--- Live detail changes (SPEC-ast-graph §8.6, §10): re-project a live tour onto another
+-- Live detail changes (specs/ast-graph.md §8.6, §10): re-project a live tour onto another
 -- detail from the same rated tree. Ratings are never recomputed and the main flow stays
 -- put (§8.6); only the offer cutoff and the budget move, so extras enter or leave the
 -- tour. Region selection runs again at the new detail, which refines or coarsens boxes

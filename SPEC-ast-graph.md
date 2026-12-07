@@ -283,7 +283,7 @@ Everything from regions upward (the route, the store, the agent protocol, the ed
 | debugger (§12.2) | java-debug | debugpy, js-debug, delve |
 | library sources (§4.4) | source jars, jdtls | usually plain source already: `site-packages`, `node_modules`, the Go module cache |
 
-Python is the second backend. It resolves module-qualified symbols such as `python:checkout.pipeline.handle`, relative imports, re-exports, and calls on receivers inferred from assignments and constructors. Calls that cannot be bound statically may use name-only inference or remain unresolved. Python recognizes `__main__` guards and common route decorators as entry candidates and discovers pytest-style tests. Test discovery is available for Python. Debugger recording currently uses the Java adapter.
+Python is the second backend. It resolves module-qualified symbols such as `python:checkout.pipeline.handle`, relative imports, re-exports, and calls on receivers inferred from assignments and constructors. Calls that cannot be bound statically may use name-only inference or remain unresolved. A call on an `@abstractmethod` or on a method of a `Protocol` class dispatches to the overriding methods of the project's subclasses (§5.4). Python recognizes `__main__` guards and common route decorators as entry candidates and discovers pytest-style tests. Test discovery is available for Python. Debugger recording currently uses the Java adapter.
 
 TypeScript and JavaScript share a third backend (`typescript`, also enabled as `javascript`), so that imports cross between them. `.ts`, `.mts` and `.cts` files use the `typescript` parser; `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` use `tsx`. Symbols are named by module path (`typescript:src.orders.service.OrderService.place`). It resolves relative imports, `index` files, re-exports, CommonJS `require` and `module.exports`, and the `paths` and `baseUrl` of the project root's `tsconfig.json` or `jsconfig.json`; receivers are typed by annotations, constructor parameter properties and `new`; a call on an interface or abstract method dispatches to the implementations of its subtypes. Destructured parameters and values are typed from their annotation or source, and locals are scoped by block. A name that nothing in a file binds resolves, as `INFERRED`, to the one script (a file with no `import` or `export`) that declares it at top level, or to the one file that publishes it on `globalThis`. Objects with function members (`const Hints = { activate() {} }`) are entries as `Hints.activate`. Entry candidates are top-level code, Express-style route handlers and NestJS method decorators. Not covered: nested or `extends`-inherited tsconfig files, workspace package names (treated as libraries), structural implementations without `implements`, test discovery for anonymous Jest/Vitest callbacks, and debugger recording.
 
@@ -440,7 +440,7 @@ The plugin never scores a call. 9 lies above every cutoff, so a call the route d
 
 **Effective rating** = the larger of a site's own rating and the effective rating of the edge that reached its symbol. A call can never rank above the call that leads to it, so every cutoff produces a connected tree, and no gold call sits beneath a red one.
 
-`AMBIGUOUS` sites, and sites with several implementations (§8.5), are rated like any other, but their mode is at most `optional`: the reader chooses the candidate.
+`AMBIGUOUS` sites, and sites with several implementations (§8.5), are rated like any other, but their mode is at most `optional` unless the route walks one implementation: the reader chooses the candidate. A rating belongs to one target, never to the whole site: the route gives each implementation of a site its own level, so one implementation is walked or offered, never both.
 
 ### 8.3 The route: the agent decides the flow
 
@@ -496,7 +496,9 @@ Example: `Order.total()` has 7 lines (1.4), one loop (1.5) and one project site 
 - One implementation → rated and routed to it.
 - Several → each is an edge at the same site (the `ad` picker offers them), at most `optional`, why "one of N implementations". If the implementation constructed on the path is known (a `new CardGateway(…)` flowing through locals, constructor parameters and field assignments in visited symbols into the receiver), that one is treated as the only implementation and may be walked.
 - None → not routed.
-- On the main flow, several implementations with no known construction are a gap (§8.3), and the implementations are offered.
+- Named by the route → each named implementation keeps its own level, and the others are not offered: `notifier.send` routed to `EmailNotifier#send` at level 0 and to `SmsNotifier#send` at level 3 walks the first and offers the second at level 3. A route to the declared method rates every implementation the route does not name.
+- On the main flow, several implementations with no known construction and none routed at level 0 are a gap (§8.3), and the implementations are offered.
+- The editor draws one badge per call site: a site that walks one implementation and offers others reads as walked, and `ad` on it asks which implementation to open.
 
 ### 8.6 Detail: cutoffs, budget, zoom
 

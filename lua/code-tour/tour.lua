@@ -156,6 +156,20 @@ local function decorate(stop, box, layout)
   -- Call badges stay visible whichever box is focused: every prepared call of this
   -- snippet, and of the other snippets shown in the same buffer.
   local badges = {}
+  -- One badge per call site: a site that dispatches to several implementations can walk one
+  -- and offer the others, and it reads as walked (the gold call wins over the red ones).
+  local at = {}
+  local function add_badge(item)
+    local r = item.range
+    local key = table.concat(r, ":")
+    local seen = at[key]
+    if not seen then
+      badges[#badges + 1] = item
+      at[key] = #badges
+    elseif item.next_call and not badges[seen].next_call then
+      badges[seen] = item
+    end
+  end
   for _, owner in ipairs(s.stops) do
     if owner.buf == stop.buf and (owner == stop or stops.ready(owner)) then
       for _, call in ipairs(stops.calls_in(s.stops, owner, owner, true)) do
@@ -174,8 +188,8 @@ local function decorate(stop, box, layout)
             and folded[edge_key(owner.path .. ":" .. owner.start .. "-" .. owner["end"], site)] or nil
           -- `main` only marks a gold call: a main-flow edge is always walked (SPEC-ast-graph
           -- §3.7), so a stray `main` on an optional call draws no ★.
-          badges[#badges + 1] = { range = range, next_call = call.next, current = current,
-            done = finished, folded = is_folded, main = call.next == true and call.main == true or nil }
+          add_badge({ range = range, next_call = call.next, current = current,
+            done = finished, folded = is_folded, main = call.next == true and call.main == true or nil })
         end
       end
     end
@@ -2393,13 +2407,19 @@ function M.expand_call(call)
     local calls = stops.calls_in(s.stops, stop, box)
     local cursor = vim.api.nvim_win_get_cursor(s.win)
     local line = vim.api.nvim_buf_get_lines(stop.buf, cursor[1] - 1, cursor[1], false)[1] or ""
+    -- Several calls share a site when it dispatches to several implementations: choose one.
+    local under = {}
     for _, candidate in ipairs(stops.calls_in(s.stops, stop, stop)) do
       if badge.contains(badge.range(stop.buf, candidate.callsite), cursor[1], cursor[2]) then
-        call = candidate
-        break
+        under[#under + 1] = candidate
       end
     end
-    if not call then
+    if #under > 1 then
+      calls = under
+    else
+      call = under[1]
+    end
+    if not call and #under == 0 then
       if definition.symbol_at(line, cursor[2]) then return M.explain_definition(true) end
       local from = 1
       while from <= #line do

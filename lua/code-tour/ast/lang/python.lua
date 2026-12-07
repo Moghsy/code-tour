@@ -1,5 +1,5 @@
 -- Python Tree-sitter backend. Symbols are scoped by module and lexical owner.
-local M = { name = "python", parser = "python", extensions = { ".py" }, version = 4 }
+local M = { name = "python", parser = "python", extensions = { ".py" }, version = 5 }
 
 local function set(items)
   local out = {}
@@ -143,6 +143,17 @@ local function decorators(node, src)
   return annotations, mods, args
 end
 
+-- A class that declares a structural interface (`class Notifier(Protocol)`).
+local function protocol(class)
+  for _, base in ipairs(class.extends or {}) do
+    local name = base.spelled or ""
+    if name == "Protocol" or name:match("%.Protocol$") then
+      return true
+    end
+  end
+  return false
+end
+
 local function entry_decorator(annotations)
   for _, annotation in ipairs(annotations) do
     local owner, name = annotation:match("([%w_]+)%.([%w_]+)$")
@@ -274,6 +285,11 @@ function M.declarations(file, root, src)
           sym.params, sym.returns_spelled, sym.returns = parameters(field(node, "parameters"), src),
             ret and ret.spelled, ret and ret.name
           sym.static = modifiers.staticmethod or false
+          -- No code to walk: an abstract method, or a method of a Protocol. A call on it
+          -- dispatches to the overriding methods of project subclasses (resolve_site).
+          if scope and scope.kind == "class" and not sym.static and (modifiers.abstractmethod or protocol(scope)) then
+            sym.abstract = true
+          end
           sym.entry = name == "$main" or entry_decorator(annotations)
           sym.test = name:match("^test_") ~= nil and (not scope or (scope.kind == "class" and scope.name:match("^Test")))
           local _, _, start_byte = node:start()
@@ -1189,6 +1205,20 @@ local function bind(site, sym, target)
     via = target.via or "scope" } }
 end
 
+-- A method with no code to walk (abstract, or a Protocol's): the overriding methods of
+-- the project's subclasses are the targets, and the declared method is kept as `declared`.
+local function dispatch(r, site, sym)
+  site.declared = { symbol = sym.id, confidence = "EXTRACTED", via = "declared" }
+  site.targets = {}
+  for _, sub in ipairs(r:subtypes(r.idx:symbol(sym.owner))) do
+    local impl = r.idx:symbol(sub.bindings and sub.bindings[sym.name])
+    if impl and impl.params and not impl.abstract and impl.owner == sub.id then
+      site.targets[#site.targets + 1] = { symbol = impl.id, confidence = "INFERRED", via = "dispatch" }
+    end
+  end
+  site.unresolved = #site.targets == 0 and "abstract" or nil
+end
+
 function M.resolve_site(r, site, ctx)
   local target = describe(r, site.callee, ctx, site.at, 0)
   if target.kind == "project" and not target.instance then
@@ -1201,6 +1231,9 @@ function M.resolve_site(r, site, ctx)
     end
   elseif target.kind == "function" then
     if arity_ok(target.sym, site, target.bound) then
+      if target.sym.abstract and target.bound and target.via ~= "super" then
+        return dispatch(r, site, target.sym)
+      end
       bind(site, target.sym, target)
     else
       site.unresolved = "dynamic"

@@ -76,7 +76,7 @@ code-tour --fill n1 --tour T --pane P --markdown < n1.md
 code-tour concept add "Order totalling" --members Order#total DiscountPolicy#apply --summary "Sums lines, applies discounts."
 ```
 
-A route that names a call by symbol applies to every call site of that callee in the caller; add `"site": "email.send"` (the call as written) to name one. A call you do not name stays lazy, and the reader can still open it.
+A route that names a call by symbol applies to every call site of that callee in the caller; add `"site": "email.send"` (the call as written) to name one. A call you do not name stays lazy, and the reader can still open it. A call that dispatches to several implementations takes one level per implementation: route the one that runs at level 0 and the others at the level they deserve; an implementation you do not name is left out.
 
 ## Jumps and code outside the AST
 

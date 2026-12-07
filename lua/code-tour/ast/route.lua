@@ -178,6 +178,26 @@ local function level_for(entries, site)
   return general
 end
 
+-- The rating the agent's route gives one target of a site, and why when it gives none.
+-- A site whose route names some of its implementations rates each by its own level, and
+-- the others by the declared method's level or not at all.
+function M.rating(site, target)
+  if site.levels then
+    local level = site.levels[target]
+    if level == nil then
+      level = site.declared_level
+    end
+    if level ~= nil then
+      return level
+    end
+    return 9, "not in the route"
+  end
+  if site.rating_override ~= nil then
+    return site.rating_override
+  end
+  return 9, "not in the route"
+end
+
 function R:body(id)
   local sym = self.idx:symbol(id)
   if not sym then
@@ -221,18 +241,28 @@ function R:body(id)
     if not routed then
       routed = vim.tbl_extend("force", body, { sites = {} })
       for i, site in ipairs(body.sites) do
-        local level
+        -- Each target keeps its own level: a site that dispatches to several
+        -- implementations can walk one and offer another, never both for one target.
+        -- A route to the declared method rates every target the route does not name.
+        local declared = site.declared and level_for(named[site.declared.symbol], site)
+        local level, levels
         for _, t in ipairs(not site.jump and site.targets or {}) do
           local l = level_for(named[t.symbol], site)
-          if l then
+          if l ~= nil then
+            levels = levels or {}
+            levels[t.symbol] = l
+          end
+          l = l == nil and declared or l
+          if l ~= nil then
             level = level == nil and l or math.min(level, l)
           end
         end
-        if level == nil and site.declared then
-          level = level_for(named[site.declared.symbol], site)
+        if level == nil then
+          level = declared
         end
         if level ~= nil and site.rating_override == nil then
-          site = vim.tbl_extend("force", site, { rating_override = level })
+          site = vim.tbl_extend("force", site, { rating_override = level, levels = levels,
+            declared_level = levels and declared or nil })
         end
         routed.sites[i] = site
       end
@@ -962,6 +992,14 @@ function R:main_flow(entries, marks)
           ts = vim.tbl_filter(function(t)
             return forced[t.symbol]
           end, s.targets or {})
+        elseif #ts > 1 then
+          -- the implementations the route walks (level 0); the others stay optional
+          local walked = vim.tbl_filter(function(t)
+            return M.rating(s, t.symbol) == 0
+          end, ts)
+          if #walked > 0 then
+            ts = walked
+          end
         end
         if #ts == 0 then
           if s.unresolved == "abstract" then
@@ -1046,11 +1084,7 @@ function R:tree(entries, flow)
               e.label, e.why = "ref", "already reached from here"
               e.first = reached[target]
             else
-              if s.rating_override ~= nil then
-                e.rating = s.rating_override
-              else
-                e.rating, e.why = 9, "not in the route"
-              end
+              e.rating, e.why = M.rating(s, target)
               e.s = 0
               if ms and ms.capped then
                 e.lazy = "main cap"
@@ -1169,9 +1203,6 @@ function R:project(tree, detail)
         m = { mode = "lazy", why = e.why or "detail" }
       else
         m = { mode = "lazy", why = e.why or "detail" }
-      end
-      if e.choice and m.mode == "walk" then
-        m.mode = "optional"
       end
       mode[e] = m
     end

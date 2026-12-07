@@ -51,11 +51,7 @@ function M.node(live, target, depth, in_eff)
         local e = { site = s, target = t.symbol, confidence = t.confidence, via = t.via, choice = #ts > 1 or nil,
           candidates = #ts > 1 and #ts or nil, built = built }
         -- a lazily opened callee offers only what the agent's route names; the rest stays lazy
-        if s.rating_override ~= nil then
-          e.rating = s.rating_override
-        else
-          e.rating, e.why = 9, "not in the route"
-        end
+        e.rating, e.why = require("code-tour.ast.route").rating(s, t.symbol)
         e.s = 0
         e.eff = math.max(e.rating, in_eff)
         node.edges[#node.edges + 1] = e

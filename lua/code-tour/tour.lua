@@ -386,6 +386,7 @@ local function activate(data, opts, root, append, review, base)
     composer.clear()
     s.arrival = nil
     s.id = vim.fn.sha256(tostring(vim.uv.hrtime()) .. vim.fn.getpid()):sub(1, 16)
+    s.adjusted = nil
     s.stops, s.pending, s.questions, s.frames, s.walk_index, s.zoom = {}, {}, {}, {}, nil, nil
     s.stop, s.box = 1, 1
     s.ast, s.rebase = nil, nil
@@ -680,11 +681,19 @@ local function tour_path()
   return s.tour_file
 end
 
--- Deliver through the configured agent backend (see `agent` in setup()).
+-- Deliver through the configured agent backend (see `agent` in setup()). `prompt` may be a
+-- builder: its text now, and again just before an asynchronous backend sends it, so the
+-- request carries the live tour token (nil then: the request is dropped).
 local function deliver(prompt, action, callback)
-  conversation.deliver(s.origin, s.root, prompt, action, callback, function(origin)
+  local fresh = type(prompt) == "function" and prompt or nil
+  local text = fresh and fresh() or prompt
+  if text == nil then
+    callback(true)
+    return
+  end
+  conversation.deliver(s.origin, s.root, text, action, callback, function(origin)
     s.origin = origin
-  end, s.opts and s.opts.agent)
+  end, s.opts and s.opts.agent, fresh)
 end
 
 -- Stale explanations (saved tours only) with the boxes that depend on them. The report
@@ -1322,9 +1331,21 @@ local function ast_splice(old, input)
   return new
 end
 
+-- `prompt` is text or a builder `function(ctx) -> text|nil`. A builder runs when the prompt
+-- is actually sent (a Herdr delivery first checks the agent, asynchronously), so the text
+-- carries the live tour token; once the AST tour it was made for is gone or adjusted, the
+-- request is dropped: what replaced the tour reported its own outline.
+local function ast_live_text(build)
+  local live = s.ast
+  return function()
+    if s.ast ~= live then return nil end
+    return build(ast_ctx())
+  end
+end
+
 local function ast_deliver(prompt, label)
   started(label)
-  deliver(prompt, "stay", function(ok, err)
+  deliver(type(prompt) == "function" and ast_live_text(prompt) or prompt, "stay", function(ok, err)
     if not ok then
       notify("AST request delivery failed: " .. tostring(err))
     elseif err then
@@ -1335,7 +1356,7 @@ end
 
 function M.ast_brief(id, token)
   assert(s.ast, "Open an AST tour first (code-tour ast)")
-  assert(token == nil or token == s.id, "The tour changed")
+  if token ~= nil then M.check_token(token) end
   return require("code-tour.ast.brief").build(s.ast, id, ast_ctx())
 end
 
@@ -1415,9 +1436,9 @@ local function ast_present(request, live, err)
   local prompts = require("code-tour.ast.prompts")
   if request.send and #pending > 0 then
     if request.recipe then
-      ast_deliver(prompts.write(live, ctx, pending), "Requested missing explanations")
+      ast_deliver(function(now) return prompts.write(live, now, pending) end, "Requested missing explanations")
     else
-      ast_deliver(prompts.tour(live, ctx), "Sent the tour outline to the agent")
+      ast_deliver(function(now) return prompts.tour(live, now) end, "Sent the tour outline to the agent")
     end
   end
   return result
@@ -1589,9 +1610,10 @@ local function ast_expand(call)
       n = parent.anchor, label = parent.title, box = pbox and pbox.anchor and pbox.anchor:match("%.(.+)$") or "overview",
       note = pbox and pbox.note or "",
     }
-    ast_deliver(require("code-tour.ast.prompts").snippet(s.ast, ast_ctx(), sn, caller,
-      s.ast.trace and ast_values_help(sn, "An example is active. Continue it into this call:")),
-      "Requested explanation: " .. sn.label)
+    ast_deliver(function(now)
+      local values = s.ast.trace and ast_values_help(sn, "An example is active. Continue it into this call:")
+      return require("code-tour.ast.prompts").snippet(s.ast, now, sn, caller, values)
+    end, "Requested explanation: " .. sn.label)
   else
     started("Opening explanation: " .. sn.label)
   end
@@ -1635,12 +1657,15 @@ local function ast_explain(selection, context, action)
     return res.sn.n
   end
   local fresh = #boxes == 0
-  local prompt = require("code-tour.ast.prompts").explain(s.ast, ast_ctx(), {
-    sn = res.sn, boxes = fresh and res.boxes or boxes, fresh = fresh, synthetic = res.synthetic, context = context,
-    text = selection.text, values = asked and ast_values_help(res.sn, ASKED) or nil,
-  })
+  local function build(now)
+    return require("code-tour.ast.prompts").explain(s.ast, now, {
+      sn = res.sn, boxes = fresh and res.boxes or boxes, fresh = fresh, synthetic = res.synthetic, context = context,
+      text = selection.text, values = asked and ast_values_help(res.sn, ASKED) or nil,
+    })
+  end
+  local prompt = build(ast_ctx())
   started(("Generating explanation for %s %s…"):format(res.sn.n, res.boxes[1]))
-  deliver(prompt, action or "stay", function(ok, err)
+  deliver(ast_live_text(build), action or "stay", function(ok, err)
     if not ok or err then
       notify(err)
     end
@@ -1650,7 +1675,10 @@ local function ast_explain(selection, context, action)
 end
 
 -- Replace the projection while keeping the reader's position and unrelated stops.
-local function ast_reproject(live, data, here, label, reason)
+-- `quiet`: the agent asked for this change (code-tour adjust) and reads the outline from the
+-- CLI's reply, so nothing is posted to its conversation. Only a change the reader makes in
+-- the editor sends the snippets to write.
+local function ast_reproject(live, data, here, label, reason, quiet)
   ast_examples(live, data)
   for _, stop in ipairs(s.stops) do
     if not stop.ast and stop.kind ~= "example" and not (stop._parent_stop and stop._parent_stop.ast) then
@@ -1668,17 +1696,20 @@ local function ast_reproject(live, data, here, label, reason)
   ast_restore(here)
   reset_pages()
   render(true)
-  local write = ast_unrequested(live, live:pending())
+  local write = not quiet and ast_unrequested(live, live:pending()) or {}
   if #write > 0 then
-    ast_deliver(require("code-tour.ast.prompts").write(live, ast_ctx(), write, reason or label),
-      ("%s · %d snippet%s to write"):format(label, #write, #write == 1 and "" or "s"))
+    ast_deliver(function(now)
+      return require("code-tour.ast.prompts").write(live, now, write, reason or label)
+    end, ("%s · %d snippet%s to write"):format(label, #write, #write == 1 and "" or "s"))
   else
     started(label)
   end
   return { detail = live.detail, tour = s.id, pending = ast_pending_list(live), outline = live:outline(ast_ctx()) }
 end
 
-function M.ast_detail(detail)
+-- opts.quiet: asked by the agent (code-tour adjust --detail), see ast_reproject.
+function M.ast_detail(detail, opts)
+  opts = opts or {}
   require("code-tour.ast.deadline").finish() -- a detail change edits the live tour in place
   local live = assert(s.ast, "Open an AST tour first (code-tour ast)")
   assert(ast_guard())
@@ -1693,7 +1724,7 @@ function M.ast_detail(detail)
     live:set_detail(before)
     error(data, 0)
   end
-  return ast_reproject(live, data, here, "Detail: " .. detail, "detail changed to " .. detail)
+  return ast_reproject(live, data, here, "Detail: " .. detail, "detail changed to " .. detail, opts.quiet)
 end
 
 function M.ast_adjust(ops)
@@ -1702,14 +1733,22 @@ function M.ast_adjust(ops)
   local overrides = ops.overrides or {}
   if #overrides == 0 then
     assert(ops.detail, "Pass --detail or an override")
-    return M.ast_detail(ops.detail)
+    return M.ast_detail(ops.detail, { quiet = true })
   end
   assert(ast_guard())
   live.prep.rt.cwd = ops.cwd
   local normalized, err = require("code-tour.ast.overrides").normalize(live.prep.rt, live:all(), overrides, live.detail)
   assert(normalized, err)
   local recipe = vim.deepcopy(live.recipe)
-  recipe.overrides = vim.list_extend(recipe.overrides or {}, normalized)
+  local kept = recipe.overrides or {}
+  if ops.replace_route then
+    -- `--route FILE` is the whole route: earlier edges (calls and jumps) go, so an edge the
+    -- agent fixed stops producing its old warning. --add-route, --walk and --branch add.
+    kept = vim.tbl_filter(function(op)
+      return op.kind ~= "route"
+    end, kept)
+  end
+  recipe.overrides = vim.list_extend(kept, normalized)
   recipe.detail = ops.detail or live.detail
   local request = { root = live.root, recipe = recipe, store = live.store, cache_dir = live.idx.cache_dir,
     cwd = ops.cwd, review_base = live.review_base, review_repos = live.review_repos, workspace = live.idx.workspace }
@@ -1723,9 +1762,13 @@ function M.ast_adjust(ops)
   rebuilt:assemble()
   local data = stops.normalize(rebuilt:stops(), s.root)
   local here = ast_here()
+  local previous = s.id
   s.id = vim.fn.sha256(tostring(vim.uv.hrtime()) .. vim.fn.getpid()):sub(1, 16)
+  -- a reply sent with the earlier token is told the live one (M.check_token)
+  s.adjusted = s.adjusted or {}
+  s.adjusted[previous] = true -- read by M.check_token
   s.questions, s.tour_file = {}, nil
-  return ast_reproject(rebuilt, data, here, "Tour adjusted")
+  return ast_reproject(rebuilt, data, here, "Tour adjusted", nil, true)
 end
 
 function M.store_prune(opts)
@@ -2010,13 +2053,15 @@ function M.ast_trace(context)
       list[#list + 1] = { other, shown }
     end
   end
-  local lines = { ("[code-tour trace] %s %s (project %s)"):format(sn.n, sn.label, live.root) }
-  if context and context:find("%S") then lines[#lines + 1] = "Reader's context: " .. context end
-  lines[#lines + 1] = "Choose a concrete input, carry it through the snippets below that it reaches, and"
-  lines[#lines + 1] = require("code-tour.ast.trace").help(live, ast_ctx(), list, "for each of them")
-  local prompt = table.concat(lines, "\n")
-  ast_deliver(prompt, "Requested an example for " .. sn.label)
-  return prompt
+  local function build(now)
+    local lines = { ("[code-tour trace] %s %s (project %s)"):format(sn.n, sn.label, live.root) }
+    if context and context:find("%S") then lines[#lines + 1] = "Reader's context: " .. context end
+    lines[#lines + 1] = "Choose a concrete input, carry it through the snippets below that it reaches, and"
+    lines[#lines + 1] = require("code-tour.ast.trace").help(live, now, list, "for each of them")
+    return table.concat(lines, "\n")
+  end
+  ast_deliver(build, "Requested an example for " .. sn.label)
+  return build(ast_ctx())
 end
 
 function M.ast_scenario(opts)
@@ -2240,11 +2285,14 @@ function M.regenerate(action)
     local previous = type(box.note) == "string" and box.note:find("%S") and box.note or nil
     local context = "Regenerate: write a new explanation of this box from scratch; it replaces the existing one."
       .. (previous and ("\nExisting explanation to improve on:\n" .. previous) or "")
-    local prompt = require("code-tour.ast.prompts").explain(s.ast, ast_ctx(), {
-      sn = sn, boxes = { id }, context = context, text = text,
-    })
+    local function build(now)
+      return require("code-tour.ast.prompts").explain(s.ast, now, {
+        sn = sn, boxes = { id }, context = context, text = text,
+      })
+    end
+    local prompt = build(ast_ctx())
     started(("Regenerating explanation for %s %s…"):format(sn.n, id))
-    deliver(prompt, action or "stay", function(sent, err)
+    deliver(ast_live_text(build), action or "stay", function(sent, err)
       if not sent or err then notify(err) end
     end)
     return sn.n, prompt
@@ -2812,9 +2860,25 @@ function M.cancel()
   s.pending, s.questions, s.arrival, s.awaiting, s.lookup = {}, {}, nil, nil, nil
   if s.ast then s.ast.requested = {} end
   s.id = vim.fn.sha256(tostring(vim.uv.hrtime()) .. vim.fn.getpid()):sub(1, 16)
+  s.adjusted = nil
 end
 function M.state()
   return s
+end
+
+-- A reply's tour token (the CLI's --tour). For a token an adjustment replaced, the error names
+-- the live token; the reply is still refused, since a split or merge can give a region id
+-- other code. Any other token belongs to a tour that is gone.
+function M.check_token(token)
+  if token == s.id then
+    return true
+  end
+  if s.adjusted and s.adjusted[token] then
+    error(("This response belongs to a replaced tour: `code-tour adjust` replaced token %s with %s. Region ids "
+      .. "may name other code now: write against the outline adjust returned, using its fill commands")
+      :format(token, s.id), 0)
+  end
+  error("This response belongs to a replaced tour", 0)
 end
 M.render = render
 

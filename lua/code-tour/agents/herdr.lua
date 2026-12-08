@@ -82,7 +82,7 @@ function M.connect(root, callback, kind)
 end
 
 -- Deliver to the connected agent, connecting a fresh one first when it is missing or gone.
-function M.deliver(origin, root, text, action, callback, set_origin)
+function M.deliver(origin, root, text, action, callback, set_origin, fresh)
   local function connect()
     M.connect(root, function(new, err)
       if not new then
@@ -90,7 +90,7 @@ function M.deliver(origin, root, text, action, callback, set_origin)
         return
       end
       set_origin(new)
-      M.send(new, text, action, callback)
+      M.send(new, text, action, callback, nil, fresh)
     end)
   end
   if not origin then
@@ -99,7 +99,7 @@ function M.deliver(origin, root, text, action, callback, set_origin)
   end
   validate(origin, function(ok, err, gone)
     if ok then
-      M.send(origin, text, action, callback, true)
+      M.send(origin, text, action, callback, true, fresh)
     elseif gone then
       connect()
     else
@@ -109,7 +109,8 @@ function M.deliver(origin, root, text, action, callback, set_origin)
 end
 
 -- RPC tours return answers directly to a box, so no request/response files are needed.
-function M.send(origin, text, action, callback, validated)
+-- `fresh` rebuilds the text once the agent is checked, just before it is sent.
+function M.send(origin, text, action, callback, validated, fresh)
   if not origin then
     callback(false, "No originating conversation recorded; start the tour from Claude or Codex.")
     return
@@ -118,6 +119,13 @@ function M.send(origin, text, action, callback, validated)
     if not ok then
       callback(false, err)
       return
+    end
+    if fresh then
+      text = fresh()
+      if text == nil then
+        callback(true) -- the tour changed meanwhile and reported its own state
+        return
+      end
     end
     local args = action == "add" and { "pane", "send-text", origin.pane_id, "\27[200~" .. text .. "\27[201~" }
       or { "agent", "prompt", origin.pane_id, text }

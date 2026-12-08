@@ -611,10 +611,18 @@ function L:pending()
   return out
 end
 
+-- Where the agent writes a snippet's Markdown before filling it. The boxes go to a file,
+-- not stdin, so the tool call that sends them shows a path rather than every box's text.
+function M.fill_file(token, n)
+  local dir = (vim.env.TMPDIR or "/tmp"):gsub("/+$", "") .. "/code-tour-" .. vim.uv.getuid() .. "/fills"
+  vim.fn.mkdir(dir, "p", 448)
+  return ("%s/%s-%s.md"):format(dir, token, n or "<n>")
+end
+
 -- The fill command for snippet ids (§9.3); `<n>` when n is nil.
 function L:fill_command(cli, servername, token, n)
-  return ("%s --fill %s --pane %s --tour %s --detail %s"):format(vim.fn.shellescape(cli), n or "<n>",
-    vim.fn.shellescape(servername), token, self.detail)
+  return ("%s --fill %s --pane %s --tour %s --detail %s --markdown --file %s"):format(vim.fn.shellescape(cli),
+    n or "<n>", vim.fn.shellescape(servername), token, self.detail, vim.fn.shellescape(M.fill_file(token, n)))
 end
 
 -- The repository holding a file and its review base. The base is nil when the tour reviews

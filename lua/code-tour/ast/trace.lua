@@ -73,10 +73,10 @@ end
 function M.help(live, ctx, list, when)
   local lines = {
     when .. " put the concrete value on EVERY executed value-producing line (assignments, call results, branch",
-    "decisions, state changes, returns), as a debugger would. The editor draws them at the line ends:",
-    "  " .. M.command(ctx) .. " <<'EOF'",
-    '  {"input": "…", "output": "…", "values": {"' .. list[1][1].n .. '": {"<line>": "total = 30"}}}',
-    "  EOF",
+    "decisions, state changes, returns), as a debugger would. The editor draws them at the line ends. Write the",
+    "JSON to a file with your file tool (not a heredoc, which repeats it in the conversation), then run:",
+    "  " .. M.command(ctx) .. " --file VALUES.json",
+    '  with VALUES.json: {"input": "…", "output": "…", "values": {"' .. list[1][1].n .. '": {"<line>": "total = 30"}}}',
     "Keys are current source line numbers. Snippets:",
   }
   for _, item in ipairs(list) do

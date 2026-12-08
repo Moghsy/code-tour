@@ -453,7 +453,20 @@ function R:resolve_entry(spec)
   if #found == 0 then
     return nil, "no method " .. member .. (params or "") .. " in " .. t.label
   elseif #found > 1 then
-    return nil, "ambiguous entry " .. spec .. ": " .. table.concat(found, ", ")
+    -- the way out: each overload as a spec that resolves to it alone, ready to paste
+    local specs = {}
+    for _, id in ipairs(found) do
+      local signature = id:match("#(.*)$")
+      local exact = signature and not params and (type_part .. "#" .. signature)
+      if not exact then
+        specs[#specs + 1] = id
+      else
+        local again = self:resolve_entry(exact)
+        specs[#specs + 1] = (again and #again == 1 and again[1] == id) and exact or id
+      end
+    end
+    return nil, ("ambiguous entry %s: %d overloads; name one exactly: %s"):format(spec, #found,
+      table.concat(specs, " | "))
   end
   return found
 end

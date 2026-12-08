@@ -124,8 +124,10 @@ t.finish("ast project", function()
 
   -- the outline reports statuses and the header carries the fill command
   local text = live:outline({ token = "T1", cli = "code-tour", servername = "/tmp/sock" })
+  local draft = require("code-tour.ast.live").fill_file("T1")
+  check(draft:match("/fills/T1%-<n>%.md$"), "a fill's Markdown goes to a per-snippet file: " .. draft)
   eq(vim.split(text, "\n")[1], "tour T1 · normal · 6 snippets · 6 to write · 0 gaps · fill: 'code-tour' --fill <n> "
-    .. "--pane '/tmp/sock' --tour T1 --detail normal", "outline header")
+    .. "--pane '/tmp/sock' --tour T1 --detail normal --markdown --file " .. vim.fn.shellescape(draft), "outline header")
   check(text:find("write: overview %(level missing%) r1 r3%-r6"), "n1 write list skips the fresh r2")
   check(text:find("n2 Order.total%(%)%s+Order.java:16%-22%s+standard%s+write: overview %(code changed%) r1%-r2"),
     "stale overview reads code changed")

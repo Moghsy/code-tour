@@ -546,6 +546,35 @@ class CodeGraphTests(unittest.TestCase):
         self.assertEqual(sorted(l['via'] for l in send), ['declared', 'dispatch', 'dispatch'])
 
 
+class UpstreamTests(unittest.TestCase):
+    """`code-tour ast` warns when a toured checkout is behind its upstream (as of the last fetch)."""
+
+    def test_behind_upstream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.invalid',
+                       GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.invalid')
+            def git(*args, cwd=tmp):
+                subprocess.run(['git', *args], cwd=cwd, env=env, check=True, capture_output=True)
+            git('init', '-q', '--bare', '-b', 'main', 'origin.git')
+            git('clone', '-q', 'origin.git', 'mine')
+            git('commit', '-q', '--allow-empty', '-m', 'first', cwd=tmp / 'mine')
+            git('push', '-q', 'origin', 'HEAD:main', cwd=tmp / 'mine')
+            git('branch', '-q', '--set-upstream-to=origin/main', cwd=tmp / 'mine')
+            self.assertEqual(cli.behind_upstream([tmp / 'mine']), [], 'level with its upstream')
+            git('clone', '-q', 'origin.git', 'theirs')
+            for n in range(2):
+                git('commit', '-q', '--allow-empty', '-m', f'more {n}', cwd=tmp / 'theirs')
+            git('push', '-q', 'origin', 'HEAD:main', cwd=tmp / 'theirs')
+            git('fetch', '-q', cwd=tmp / 'mine')
+            found = cli.behind_upstream([tmp / 'mine', tmp / 'mine'])
+            self.assertEqual(found, [dict(repo=str(tmp / 'mine'), upstream='origin/main', behind=2, ahead=0)])
+            self.assertEqual(cli.behind_upstream([tmp]), [], 'not a repository: nothing to compare')
+            with patch('sys.stderr', new_callable=lambda: __import__('io').StringIO()) as err:
+                cli.warn_behind(found)
+            self.assertIn('is 2 commits behind origin/main (as of the last fetch)', err.getvalue())
+
+
 class AstDryRunTests(unittest.TestCase):
     """specs/ast-graph.md §9.1–9.2, phase 2: `code-tour ast --dry-run` prints the outline, headless."""
 
@@ -605,6 +634,35 @@ class AstDryRunTests(unittest.TestCase):
         listed = json.loads(self.run_cli('concept', 'list').stdout)['concepts']
         self.assertEqual([c['name'] for c in listed], ['Order totalling'])
         self.assertTrue(json.loads(self.run_cli('concept', 'remove', 'order-totalling').stdout)['removed'])
+
+    def test_analyze_json_is_json_even_when_it_fails(self):
+        proc = self.run_cli('analyze', 'neighbors', 'OrderService#checkout', '--json')
+        self.skip_without_parser(proc)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(proc.stdout.strip().splitlines()), 1, 'compact: one line')
+        self.assertTrue(json.loads(proc.stdout)['callees'])
+        usage = self.run_cli('analyze', 'neighbors', '--json')
+        self.assertEqual((usage.returncode, usage.stdout), (2, ''))
+        self.assertIn('needs a symbol', json.loads(usage.stderr)['error'])
+        unknown = self.run_cli('analyze', 'neighbors', 'NoSuchType#nothing', '--json')
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn('error', json.loads(unknown.stderr))
+
+    def test_route_replaces_and_add_route_adds(self):
+        route = str(PLUGIN / 'tests/fixtures/routes/checkout.json')
+        twice = self.ast('OrderService#checkout', '--dry-run', '--route', route, '--route', route)
+        self.assertEqual(twice.returncode, 2)
+        self.assertIn('--add-route', twice.stderr)
+        parser = cli.argparse.ArgumentParser()
+        cli.override_arguments(parser)
+        args = parser.parse_args(['--route', route, '--add-route', route, '--walk', 'A -> B'])
+        self.assertTrue(args.replace_route)
+        self.assertEqual(len(args.overrides), 2 * len(json.loads(Path(route).read_text())) + 1)
+        self.assertFalse(parser.parse_args(['--add-route', route]).replace_route, '--add-route never replaces')
+        proc = self.ast('OrderService#checkout', '--dry-run', '--route', route, '--add-route', route)
+        self.skip_without_parser(proc)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn('behind', proc.stderr, 'a repository without upstream is not behind')
 
     def test_route_flags_are_validated(self):
         proc = self.ast('OrderService#checkout', '--dry-run', '--walk', 'no arrow')
@@ -843,6 +901,14 @@ class AstTourTests(unittest.TestCase):
         """The outline header's fill command for snippet n, as argv."""
         return shlex.split(outline.splitlines()[0].split(' · fill: ', 1)[1].replace('<n>', n))
 
+    def fill_from_file(self, outline, n, markdown, expected=0):
+        """Write the Markdown where the printed fill command reads it, then run that command."""
+        argv = self.fill_argv(outline, n)
+        path = Path(argv[argv.index('--file') + 1])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(markdown)
+        return self.run_cli(*argv[1:], expected=expected), path
+
     def note(self, anchor):
         return cli.rpc(self.address, """local anchor = ...
             for _, stop in ipairs(require("tour").state().stops) do
@@ -857,7 +923,11 @@ class AstTourTests(unittest.TestCase):
         self.assertRegex(header, r'^tour \S+ · normal · 6 snippets · 6 to write · 0 gaps · fill: ')
         argv = self.fill_argv(outline, '<n>')
         self.assertEqual(Path(argv[0]).resolve(), CLI.resolve())
-        self.assertEqual(argv[1:], ['--fill', '<n>', '--pane', self.address, '--tour', token, '--detail', 'normal'])
+        self.assertEqual(argv[1:-1], ['--fill', '<n>', '--pane', self.address, '--tour', token, '--detail', 'normal',
+                                      '--markdown', '--file'])
+        draft = Path(argv[-1])
+        self.assertEqual((draft.parent.name, draft.name), ('fills', f'{token}-<n>.md'),
+                         'the boxes go to a file, so the visible command carries only its path')
         self.assertRegex(outline, r'(?m)^n1 OrderService\.checkout\(Order\) +OrderService\.java:21-39 +deep +write: overview r1-r6$')
         self.assertIn('walk: s5 order.total → n2 [0★]', outline)
         self.assertEqual(cli.rpc(self.address, 'return require("tour").state().id'), token)
@@ -961,8 +1031,7 @@ class AstTourTests(unittest.TestCase):
 
     def test_stale_tour_holds_changed_symbols_callee_first(self):
         outline, token = self.start()
-        self.run_cli(*self.fill_argv(outline, 'n1')[1:],
-                     data='## overview\nCharge the order.\n\nBody.\n\n## n2\nSum the lines.\n')
+        self.fill_from_file(outline, 'n1', '## overview\nCharge the order.\n\nBody.\n\n## n2\nSum the lines.\n')
         source = self.root / 'src/main/java/shop/order/Order.java'
         original = source.read_text()
         reload = 'local b = vim.fn.bufadd(...); vim.fn.bufload(b); vim.api.nvim_buf_call(b, function() vim.cmd("silent edit!") end)'
@@ -993,8 +1062,8 @@ class AstTourTests(unittest.TestCase):
                     '## r2\nCompute the total.\n\nRecomputed from the lines.\n\n## n2\nSum the lines.\n')
         position = 'local s = require("tour").state(); return {s.stop, s.box}'
         before = cli.rpc(self.address, position)
-        # the fill command exactly as the outline prints it, Markdown on stdin
-        proc = self.run_cli(*self.fill_argv(outline, 'n1')[1:], data=markdown)
+        # the fill command exactly as the outline prints it, Markdown in the file it names
+        proc, draft = self.fill_from_file(outline, 'n1', markdown)
         result = json.loads(proc.stdout)
         self.assertEqual(result['boxes'], ['n1 overview', 'n1 r2', 'n2 overview'])
         self.assertEqual(result['count'], 3)

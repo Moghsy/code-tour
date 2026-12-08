@@ -70,6 +70,19 @@ t.finish("ast route", function()
   check(not vim.tbl_contains(ids, P .. "route.Pipeline#normalize(String)"), "private methods are not entries")
   local _, err = rt:resolve_entry("Formatter#format")
   check(err and err:match("ambiguous"), "an overloaded name without parameters is ambiguous")
+  for _, spec in ipairs({ "Formatter#format(Money)", "Formatter#format(String)", "Formatter#format(int)" }) do
+    check(err:find(spec, 1, true), "the ambiguity names each overload as a spec to paste: " .. err)
+    eq(#rt:resolve_entry(spec), 1, "and each spec it names resolves alone: " .. spec)
+  end
+
+  -- a range's relative file is read against the root; a missing one says where it looked
+  local fallback = require("code-tour.ast.fallback")
+  local _, missing = fallback.normalize(idx, { file = "../web/src/api.ts", start = 1, ["end"] = 2 })
+  local resolved = vim.fs.normalize(vim.fn.simplify(idx.root .. "/../web/src/api.ts"))
+  check(missing:find(resolved, 1, true) and missing:find("root " .. idx.root, 1, true),
+    "a missing relative file names its resolved path and the root: " .. missing)
+  _, missing = fallback.normalize(idx, { file = "src/nowhere/Api.java", start = 1, ["end"] = 2 })
+  check(missing:find(idx.root .. "/src/nowhere/Api.java", 1, true), "inside the root too: " .. missing)
   eq(rt:resolve_entry("Formatter#format(Money)"), { P .. "util.Formatter#format(Money)" }, "parameters pick an overload")
 
   -- success path ------------------------------------------------------------------------

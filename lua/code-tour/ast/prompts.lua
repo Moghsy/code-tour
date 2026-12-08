@@ -5,16 +5,19 @@ local M = {}
 
 local function fill_help(command)
   return table.concat({
-    "Fill (Markdown on stdin, one section per box; the first paragraph is the gist, the rest the body).",
-    "Stream the writes: send one command per snippet, with every box of that snippet, as soon as it is written,",
-    "so the reader sees each snippet while the next is being written. A heading names its snippet and box.",
-    "  " .. command .. " <<'EOF'",
-    "  ## n1 overview",
+    "Fill: write the snippet's Markdown to the file the command names (with your file tool, not a shell",
+    "heredoc, so the boxes stay out of the conversation), one section per box; the first paragraph is the",
+    "gist, the rest the body. Then run the command; it prints only the result.",
+    "Stream the writes: one fill per snippet, carrying every box of that snippet, sent as soon as that snippet",
+    "is written, so the reader sees it while the next is written. Never gather several snippets into one fill.",
+    "  " .. command,
+    "  with the file holding:",
+    "  ## overview",
     "  …",
-    "  ## n1 r2",
+    "  ## r2",
     "  …",
-    "  EOF",
-    "Then the same for n2, and so on. One unknown heading rejects the whole fill. JSON {\"n1 r2\": {\"gist\": …, \"body\": …}} is accepted too.",
+    "Then the same for the next snippet (replace <n> in the command and the file name). One unknown heading",
+    "rejects the whole fill.",
   }, "\n")
 end
 

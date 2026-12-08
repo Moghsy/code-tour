@@ -451,7 +451,7 @@ The **main flow** is the vital path through the code from the entry to its end: 
  {"from": "OrderService#checkout", "to": "Notifier#send", "level": 3, "site": "email.send"}]
 ```
 
-`from` and `to` are symbol specs (§8.1); `level` 0 is the main walk, 1 to 5 are optional branches, offered by detail (§8.6); `site` limits an edge to the one call written as that text. The route is passed as `--route FILE`, `--walk 'A -> B'` and `--branch 'A -> B@N'`, on `ast`, `adjust`, `flow` and `explain`; it is stored in the recipe and re-applied on every rebuild, and its endpoints follow a renamed symbol like entries do (§11.5). An edge that matches no resolved call is a warning. Naming a concrete implementation settles a dispatch among several (§8.5). `--through SYMBOL` is a helper that routes the shortest call path from the entry to a symbol at level 0.
+`from` and `to` are symbol specs (§8.1); `level` 0 is the main walk, 1 to 5 are optional branches, offered by detail (§8.6); `site` limits an edge to the one call written as that text. The route is passed as `--route FILE`, `--add-route FILE`, `--walk 'A -> B'` and `--branch 'A -> B@N'`, on `ast`, `adjust`, `flow` and `explain`; it is stored in the recipe and re-applied on every rebuild, and its endpoints follow a renamed symbol like entries do (§11.5). On `adjust`, `--route FILE` is the whole route and replaces the live one (calls and jumps), so an edge the agent corrected no longer produces its old warning; `--add-route FILE`, `--walk` and `--branch` add edges to it. `--route` may be given once. An edge that matches no resolved call is a warning. An overloaded name is ambiguous: the warning lists each overload as a spec to paste, such as `Patrol#ticket(Map,Collection,LocalDate)`. A range end's relative `file` is read against the project (or workspace) root, never the caller's directory; a missing file is reported with the path it resolved to and that root. Naming a concrete implementation settles a dispatch among several (§8.5). `--through SYMBOL` is a helper that routes the shortest call path from the entry to a symbol at level 0.
 
 **The main flow is always walked and always explained in full, at every detail.** `ast.main_cap` (default 40 main snippets) bounds it as protection against pathological routes: past the cap, the tour warns and the remaining main sites become `lazy`, why "main cap".
 
@@ -544,6 +544,8 @@ The editor builds the tour and shows the whole skeleton immediately: boxes with 
 
 `--review [--base REF]` (default `HEAD`) builds a diff review: the editor shows added and removed lines on every box. Without entries, the entries are the innermost methods, constructors and functions holding a changed line, comparing the base with what the editor shows (unsaved and untracked files included). Changes outside any of them (fields, imports, files without a backend, deleted files) are printed as `changed outside any symbol` warnings, to be added with `--add` or a jump. With no changed symbol at all the result is a fallback. The outline and the briefs tell the writer to explain the change. Review notes live in memory: the store neither supplies nor receives them, and no tour recipe is remembered.
 
+Every `ast` run compares each repository it tours with its upstream branch, as of the last fetch (nothing is fetched). A checkout behind its upstream is printed as `warning: REPO is N commits behind UPSTREAM` on stderr, and listed under `behind` in `--json` output, because the tour shows the local code, which may not be the code the user means.
+
 A review may span several repositories: those of the workspace (workspace.md), or the ones named with `--repo PATH` (repeatable, list every one; `--review` only), which needs no configuration. `--repo` makes a workspace of them for this tour: its root is their nearest common parent and files are keyed `dir/path`. Each file is compared in its own repository. `--base REF` applies to all of them and `--base REPO=REF` (its directory under the root, or the last part of it) to one. A repository that lacks the shared base is left out with a `not reviewed` warning; a base named for one repository must exist. The outline lists each repository with changes and its diff command; a brief names only its own. Two changed symbols with one qualified name in different repositories cannot both be entries: the second is reported with the uncovered changes.
 
 ### 9.2 The outline
@@ -551,7 +553,7 @@ A review may span several repositories: those of the workspace (workspace.md), o
 `ast` prints an outline by default. In a live tour, `--json` returns the outline and pending fill commands along with the tour token. With `--dry-run --json`, it returns the derived tour graph. `--auto` without an entry lists candidates without opening a tour.
 
 ```
-tour T7f3 · normal · 5 snippets · 4 to write · 0 gaps · fill: code-tour --fill <n> --tour T7f3
+tour T7f3 · normal · 5 snippets · 4 to write · 0 gaps · fill: code-tour --fill <n> --pane P --tour T7f3 --detail normal --markdown --file $TMPDIR/code-tour-UID/fills/T7f3-<n>.md
 models: light=haiku standard=sonnet deep=opus · brief: code-tour brief <n> --tour T7f3
 
 n1 OrderService.checkout(Order)        OrderService.java:15-33   deep   write: overview r1-r4
@@ -582,7 +584,7 @@ Grammar:
 
 ### 9.3 Writing notes
 
-Each snippet has one fill command, which may be called any number of times. A fill is Markdown with one section per box:
+Each snippet has one fill command, which may be called any number of times. It names a Markdown file (`--markdown --file …/fills/TOKEN-N.md`): the agent writes the sections there with its file tool and then runs the command, so the shell call it shows in the conversation carries a path, not the text of every box. Stdin is still read when `--file` is left out. A fully written fill removes its file. A fill is Markdown with one section per box:
 
 ```markdown
 ## overview
@@ -606,7 +608,7 @@ depends on the amount and another on the item count…
 
 ### 9.4 Streaming
 
-Snippets are written in walk order, depth-first, as the reader will meet them, each in a single pass: gist and body together. The snippet at the reader's position goes first; with subagents (§9.7), units start in that order and run in parallel. Boxes not yet written read "Being written…".
+Snippets are written in walk order, depth-first, as the reader will meet them, each in a single pass: gist and body together, and each sent in its own fill as soon as it is written. Several snippets are never held back for one large fill. The snippet at the reader's position goes first; with subagents (§9.7), units start in that order and run in parallel. Boxes not yet written read "Being written…".
 
 There is no separate gist pass. It would make the agent read every snippet twice, to produce summaries the reader mostly skips past.
 
@@ -626,12 +628,12 @@ Rules:
 | Reader action | Request to the agent |
 | --- | --- |
 | `ad` on a `lazy` site | the plugin builds the target's regions and its own sites (all `lazy`) and inserts the snippet. If the store has fresh notes for all its boxes, nothing is sent. Otherwise the snippet is a placeholder, and `[code-tour ast] n6 …` is sent with that snippet's outline and the caller's box. The agent fills it like any snippet. |
-| reopening from history, adjusting the tour, or changing its detail when boxes need writing | `[code-tour ast] write` with the outline lines of the snippets that need writing, each stale box with its reason |
+| reopening from history, or changing the detail (`:CodeTourDetail`, zoom) when boxes need writing | `[code-tour ast] write` with the outline lines of the snippets that need writing, each stale box with its reason |
 | `ae` / `aE` on a selection | the selection maps to a region (§7). When its note is needed, `[code-tour explain]` names that region and the reply fills it |
 | `ar` | answer by the editor’s box ID. The question can suggest a higher configured model tier based on the previous writer |
 | `:CodeTourAst [entry or --auto] [detail]` | the editor builds and shows the tour, then sends the whole outline as one `[code-tour ast]` request |
 
-Editor requests include the relevant outline and fill command. Starting a tour from `:CodeTourAst` supplies the full outline when work is pending. Starting from the CLI returns the outline to its caller.
+Editor requests include the relevant outline and fill command. Starting a tour from `:CodeTourAst` supplies the full outline when work is pending. Starting from the CLI returns the outline to its caller, and so does `code-tour adjust`: a change the agent makes is answered on the CLI only, never posted into its conversation as well. Write requests are sent only for changes the reader makes. A request's text is built when it is actually sent, so it carries the live tour token; one whose tour was replaced or adjusted before it could be sent is dropped. A reply that still carries a token an adjustment replaced is refused with the live token named; it is written again against the new outline, since a split or merge can give a region id other code.
 
 ### 9.6 Overrides and additions
 
@@ -663,7 +665,7 @@ The conditions that raise a tier are chosen because they are where a weaker mode
 **Division of work.**
 
 - The orchestrator reads the outline and writes the tour-wide text itself: the overview of each entry and the edge notes (§3.5), which need the whole tour in view.
-- It groups the remaining snippets that need writing into **work units** and gives each unit to a subagent of the unit's highest tier. Light snippets are batched several to a unit, since a subagent starts without context and tiny units cost more than they save.
+- It groups the remaining snippets that need writing into **work units** and gives each unit to a subagent of the unit's highest tier. Light snippets are grouped several to a unit, since a subagent starts without context and tiny units cost more than they save. Grouping is about who writes, not how fills are sent: within a unit the writer still streams, one fill per snippet as soon as it is written (§9.4).
 - Units are snippets, never single regions. The regions of one method share their code and context, and later boxes refer to earlier ones.
 - Each subagent takes its brief from `code-tour brief`, writes its snippet's sections in order, and fills **directly** with `code-tour --fill N --tour T --model M`. The explanations never pass back through the orchestrator, which only receives `done` or `escalate: <reason>`.
 - On escalation, the orchestrator reruns the snippet one tier up. It also does this when a reader asks about a box written by a lighter model (`ar`), or needs it at a higher detail.
@@ -865,9 +867,9 @@ Members generated at build time (Lombok `@Builder`, `@Getter`, `@Setter`, `@Data
 | CLI | RPC | Does |
 | --- | --- | --- |
 | `code-tour ast ENTRY… [--route FILE] [--walk/--branch EDGE…] [--through SYMBOL…] [--detail D] [--auto] [--review [--repo PATH…] [--base [REPO=]REF…]] [--force] [--json] [--dry-run] [--rate/--split/--merge/--edge/--add …]` | `ast_tour(request)` | build, show the skeleton, return the outline |
-| `code-tour --fill N --tour T [--detail D] [--model M]` | `fill(id, payload, opts)` | for AST snippets, attach notes (§9.3) and write them to the store |
+| `code-tour --fill N --tour T [--detail D] [--model M] [--markdown --file F]` | `fill(id, payload, opts)` | for AST snippets, attach notes (§9.3) and write them to the store |
 | `code-tour brief N --tour T` | `ast_brief(id, tour)` | one snippet's brief for a subagent (§9.7) |
-| `code-tour adjust --tour T [--detail D] …` | `ast_adjust(ops)` | change detail, or apply overrides, on a live tour |
+| `code-tour adjust --tour T [--detail D] [--route FILE] [--add-route FILE…] …` | `ast_adjust(ops)` | change detail, or apply overrides, on a live tour; `--route` replaces the route, `--add-route` adds to it |
 | `code-tour store --prune` | `store_prune(opts)` | §11.6 |
 | `code-tour explain/flow/callers/impact/path/search …` | `know(cmd, args)` | the store and symbol graph for coding agents (§13.1) |
 | `code-tour note SYMBOL FILE [--detail D] [--model M]` | `know("note", opts)` | write back an explanation (§13.3) |
@@ -875,7 +877,7 @@ Members generated at build time (Lombok `@Builder`, `@Getter`, `@Setter`, `@Data
 | `code-tour values --tour T [--file F] [--clear]` | `ast_values(opts)` | draw an example's line values (§12.4) |
 | `code-tour agent install/uninstall` | | the `CLAUDE.md`/`AGENTS.md` section (§13.2) |
 | `code-tour codegraph [--project DIR] [--out PATH] [--rebuild] [--pane P]` | `code_graph(opts)` | write or reuse the persisted graph (§15.1) |
-| `code-tour analyze communities\|gods\|crossings\|neighbors SYMBOL\|concepts` | `analyze(opts)` | lazy graph analysis (§15.2) |
+| `code-tour analyze communities\|gods\|crossings\|neighbors SYMBOL\|concepts\|kb [--json]` | `analyze(opts)` | lazy graph analysis (§15.2); `--json` prints compact JSON, errors included |
 | `code-tour concept add\|list\|remove …` | `concepts(opts)` | agent-authored concepts (§15.2) |
 | `:CodeTourAst [entry] [detail]` or `:CodeTourAst --auto [detail]` | | editor-initiated tour or entry picker (§9.5) |
 | `:CodeTourDetail {detail}` | | change detail on the current tour (§10) |

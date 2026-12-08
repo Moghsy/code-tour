@@ -209,7 +209,8 @@ def inspect(address):
 def deliver(target, method, arguments, token=None, timeout=3):
     if token:
         code = ('local args={...}; local token=table.remove(args,1); local tour=require("tour"); '
-                'assert(tour.state().id == token, "This response belongs to a replaced tour"); '
+                'if tour.check_token then tour.check_token(token) else '
+                'assert(tour.state().id == token, "This response belongs to a replaced tour") end; '
                 f'return tour.{method}(unpack(args))')
         return rpc(target['address'], code, [token, *arguments], timeout=timeout)
     return rpc(target['address'], f'return require("tour").{method}(...)', arguments, timeout=timeout)
@@ -618,14 +619,25 @@ def codegraph_main(argv):
     return 0
 
 
+class JsonParser(argparse.ArgumentParser):
+    """With --json on the command line, a usage error is a JSON object too: stdout stays parseable."""
+    def error(self, message):
+        if '--json' in sys.argv[1:] or '--json' in getattr(self, 'argv', ()):
+            print(json.dumps(dict(error=f'{self.prog}: {message}')), file=sys.stderr)
+            raise SystemExit(2)
+        super().error(message)
+
+
 def analyze_main(argv):
-    parser = argparse.ArgumentParser(prog='code-tour analyze',
+    parser = JsonParser(prog='code-tour analyze',
         description='Lazy views over the persisted project graph: communities, hub symbols, community crossings, neighbors')
+    parser.argv = argv
     parser.add_argument('view', choices=('communities', 'gods', 'crossings', 'neighbors', 'concepts', 'kb'))
     parser.add_argument('symbol', nargs='?', help='neighbors: the symbol id, label or a part of its id')
     parser.add_argument('--limit', type=int, default=15)
     parser.add_argument('--members', action='store_true', help='communities: list every member symbol')
     parser.add_argument('--tests', action='store_true', help='include test code (left out of communities, hubs and crossings by default)')
+    parser.add_argument('--json', action='store_true', help='Print compact JSON (errors too)')
     parser.add_argument('--project', type=Path)
     parser.add_argument('--pane', help='Use this running editor (its unsaved buffers count); default: headless Neovim')
     parser.add_argument('--agent-session')
@@ -646,7 +658,7 @@ def analyze_main(argv):
         result = rpc(target['address'], 'return require("tour").analyze(...)', [request], timeout=120)
     else:
         result = headless('analyze', dict(request=json.dumps(request)))
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
     return 0
 
 
@@ -744,6 +756,31 @@ def repositories(parser, paths):
     return found
 
 
+def behind_upstream(paths):
+    """Checkouts behind their upstream branch, as of the last fetch (nothing is fetched here)."""
+    found = []
+    for path in dict.fromkeys(paths):
+        def git(*args):
+            proc = subprocess.run(['git', '-C', str(path), *args], capture_output=True, text=True)
+            return proc.stdout.strip() if proc.returncode == 0 else None
+        upstream = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}')
+        counts = upstream and git('rev-list', '--left-right', '--count', '@{upstream}...HEAD')
+        if not counts:
+            continue  # not a repository, a detached HEAD or a branch without upstream
+        behind, ahead = (int(n) for n in counts.split())
+        if behind:
+            found.append(dict(repo=str(path), upstream=upstream, behind=behind, ahead=ahead))
+    return found
+
+
+def warn_behind(found):
+    for item in found:
+        n = item['behind']
+        print(f"warning: {item['repo']} is {n} commit{'s' if n != 1 else ''} behind {item['upstream']} "
+              f"(as of the last fetch); the tour shows this local checkout: pull first if it should show "
+              f"{item['upstream']}", file=sys.stderr)
+
+
 def ast_main(argv):
     parser = argparse.ArgumentParser(
         prog='code-tour ast',
@@ -831,10 +868,14 @@ def ast_main(argv):
             request['origin'] = current_origin
         result = build_tour(target['address'], request)
         remember(key, target)
+        behind = behind_upstream([root, *repos])
+        if behind:
+            result['behind'] = behind
         if result.get('fallback') or args.json:
             print(json.dumps(result))
         else:
             print(result['outline'])
+        warn_behind(behind)
         return 0
     if args.pane:
         target = choose(instances(), args.pane, session_key(args), root, [])
@@ -843,6 +884,10 @@ def ast_main(argv):
         result = rpc(target['address'], 'return require("code-tour").ast_outline(...)', [request], timeout=120)
     else:
         result = headless('ast', dict(request=json.dumps(request)))
+    behind = behind_upstream([root, *repos])
+    warn_behind(behind)
+    if behind:
+        result['behind'] = behind
     if result.get('fallback'):
         print(json.dumps(result))
     elif result.get('auto') and not result['candidates'] and not args.json:
@@ -854,7 +899,7 @@ def ast_main(argv):
             f"{i}. {item['label']} · {item['file']} · score {item['score']} · {item['callers']} callers · {item['project_sites']} calls"
             for i, item in enumerate(result['candidates'], 1)))
     elif args.json:
-        print(json.dumps(result['tour']))
+        print(json.dumps(dict(result['tour'], behind=behind) if behind else result['tour']))
     else:
         print(result['outline'])
     return 0
@@ -871,11 +916,15 @@ def override_arguments(parser):
         """The agent's route: caller -> callee edges, level 0 being the main walk."""
         def __call__(self, parser, namespace, values, option_string):
             overrides = getattr(namespace, self.dest) or []
-            if option_string == '--route':
+            if option_string in ('--route', '--add-route'):
+                if option_string == '--route':
+                    if getattr(namespace, 'replace_route', False):
+                        parser.error('--route was given twice; pass the whole route in one file, or add edges with --add-route')
+                    namespace.replace_route = True  # adjust: the file is the whole route
                 try:
                     data = json.loads(sys.stdin.read() if values == '-' else Path(values).read_text())
                 except (OSError, json.JSONDecodeError) as error:
-                    parser.error(f'--route: {error}')
+                    parser.error(f'{option_string}: {error}')
                 edges = data.get('edges') if isinstance(data, dict) else data
                 if not isinstance(edges, list):
                     parser.error('--route expects a JSON list of {"from", "to", "level"} edges')
@@ -914,10 +963,13 @@ def override_arguments(parser):
                 overrides.append(dict(kind='route', **{'from': match.group(1), 'to': match.group(2), 'level': level}))
             setattr(namespace, self.dest, overrides)
 
+    parser.set_defaults(replace_route=False)
     parser.add_argument('--route', action=Route, dest='overrides', metavar='FILE|-',
-                        help='The tour route as JSON edges [{"from", "to", "level", "site"?}]: level 0 is the main walk, 1+ optional branches, "site" limits an edge to one call written as that text; unnamed calls stay lazy. "kind": "jump" (with "at": TEXT, "line"?) goes where the code does not call, and either end may then be a {"file", "start", "end"} range, in another repository too')
-    parser.add_argument('--walk', action=Route, dest='overrides', metavar="'A -> B'", help='Put one call on the main walk')
-    parser.add_argument('--branch', action=Route, dest='overrides', metavar="'A -> B@N'", help='Offer one call as an optional branch at level N (default 1)')
+                        help='The whole tour route as JSON edges [{"from", "to", "level", "site"?}]: level 0 is the main walk, 1+ optional branches, "site" limits an edge to one call written as that text; unnamed calls stay lazy. "kind": "jump" (with "at": TEXT, "line"?) goes where the code does not call, and either end may then be a {"file", "start", "end"} range (a relative file is read against the project root), in another repository too. With adjust it replaces the live route')
+    parser.add_argument('--add-route', action=Route, dest='overrides', metavar='FILE|-',
+                        help='JSON edges, as for --route, added to the live route instead of replacing it (repeatable)')
+    parser.add_argument('--walk', action=Route, dest='overrides', metavar="'A -> B'", help='Put one call on the main walk (added to the route)')
+    parser.add_argument('--branch', action=Route, dest='overrides', metavar="'A -> B@N'", help='Offer one call as an optional branch at level N, default 1 (added to the route)')
     parser.add_argument('--rate', action=Override, dest='overrides', metavar='n1.s2=0', help='Rate a call site')
     parser.add_argument('--split', action=Override, dest='overrides', metavar='n1.r1@stmt2', help='Split a region')
     parser.add_argument('--merge', action=Override, dest='overrides', metavar='n1.r1,n1.r2', help='Merge adjacent regions')
@@ -943,6 +995,8 @@ def adjust_main(argv):
         raise RuntimeError('No matching editor; supply the --pane from the outline')
     opts = {key: value for key, value in dict(detail=args.detail, overrides=args.overrides).items() if value is not None}
     opts['cwd'] = os.getcwd()
+    if args.replace_route:
+        opts['replace_route'] = True  # --route: the earlier route goes, so fixed edges stop warning
     result = deliver(target, 'ast_adjust', [opts], args.tour, timeout=60)
     print(json.dumps(result) if args.json else result['outline'])
     return 0
@@ -1270,7 +1324,7 @@ def main(argv=None):
                         help='AST fills: the detail the bodies are written at (default: the tour\'s)')
     parser.add_argument('--model', help='AST fills: the model that wrote the bodies (recorded with them)')
     parser.add_argument('--project', type=Path)
-    parser.add_argument('--file', help='Read stops from JSON file instead of stdin')
+    parser.add_argument('--file', help='Read the input (stops, fill Markdown or an answer) from this file instead of stdin')
     parser.add_argument('--agent-session')
     parser.add_argument('--origin-session')
     parser.add_argument('--origin-pane')
@@ -1312,7 +1366,7 @@ def main(argv=None):
             raise RuntimeError('No matching editor for this response; supply the --pane from the request.')
         target = launch(root)
     if args.answer is not None:
-        answer_args = [sys.stdin.read()]
+        answer_args = [Path(args.file).read_text() if args.file else sys.stdin.read()]
         if args.answer:
             answer_args.append(args.answer)
         result = deliver(target, 'answer', answer_args, args.tour)
@@ -1321,6 +1375,10 @@ def main(argv=None):
                      review=args.review, base=args.base, detail=args.detail, model=args.model).items()
                      if value is not None}
         result = deliver(target, 'fill', [args.fill, data, placement], args.tour)
+        drafted = Path(args.file).resolve() if args.file else None
+        fills = Path(tempfile.gettempdir()).resolve() / f'code-tour-{os.getuid()}' / 'fills'
+        if drafted and drafted.parent == fills and not (isinstance(result, dict) and result.get('partial')):
+            drafted.unlink(missing_ok=True)  # written: a stale draft is never sent twice
     else:
         # Large nested tours exceed msgpack-RPC's nesting limit, so the editor reads the file itself.
         path = tour_file(args, data)
@@ -1350,5 +1408,6 @@ if __name__ == '__main__':
         print(json.dumps(dict(error=str(error), instances=error.choices), indent=2), file=sys.stderr)
         raise SystemExit(2)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        print(json.dumps(dict(error=str(error))) if len(sys.argv) > 1 and sys.argv[1] == 'saved' else str(error), file=sys.stderr)
+        structured = len(sys.argv) > 1 and (sys.argv[1] == 'saved' or '--json' in sys.argv[2:])
+        print(json.dumps(dict(error=str(error))) if structured else str(error), file=sys.stderr)
         raise SystemExit(1)

@@ -150,4 +150,30 @@ t.finish("ast live", function()
   eq(#s.frames, 1, "the frame survives")
   eq(s.frames[1].call.anchor, "n2", "and points at the new n2 stop")
   check(s.frames[1].call == find("n2"), "by identity in the new stops")
+
+  -- code-tour adjust: --route replaces the route, --add-route/--walk/--branch add to it, and
+  -- the agent's own change is answered on the CLI only, never posted into its conversation
+  s = open()
+  local function routed()
+    return #vim.tbl_filter(function(op) return op.kind == "route" end, tour.state().ast.recipe.overrides)
+  end
+  local full = routed()
+  local stray = { kind = "route", from = "OrderService#checkout", to = "Formatter#format(Money)", level = 1 }
+  sent = {}
+  local old_token = tour.state().id
+  local res = tour.ast_adjust({ overrides = { stray } })
+  check(res.outline:find("no resolved call", 1, true), "an edge that matches no call warns")
+  eq(routed(), full + 1, "an added edge joins the route")
+  local ok, err = pcall(tour.check_token, old_token)
+  check(not ok and err:find("replaced tour", 1, true) and err:find(tour.state().id, 1, true),
+    "a reply with the token adjust replaced is refused, naming the live token: " .. tostring(err))
+  res = tour.ast_adjust({ overrides = t.route(), replace_route = true })
+  check(not res.outline:find("no resolved call", 1, true), "replacing the route drops the stray edge's warning")
+  eq(routed(), full, "--route replaces the route rather than adding to it")
+  res = tour.ast_adjust({ detail = "detailed" })
+  eq(#sent, 0, "adjust posts nothing to the conversation: its outline went back on the CLI")
+  sent = {}
+  tour.ast_detail("normal")
+  tour.ast_detail("exhaustive")
+  check(#sent > 0, "a detail change the reader makes still sends the snippets to write")
 end)

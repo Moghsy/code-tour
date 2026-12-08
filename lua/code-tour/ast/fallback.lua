@@ -38,14 +38,24 @@ function M.normalize(idx, input)
   if type(input.file) ~= "string" then
     return nil, "--add requires a file"
   end
-  local path = input.file:sub(1, 1) == "/" and input.file or (idx.root .. "/" .. input.file)
+  local relative = input.file:sub(1, 1) ~= "/"
+  local path = relative and (idx.root .. "/" .. input.file) or input.file
   path = vim.fs.normalize(vim.fn.simplify(path))
+  -- a relative path is read against the tour root, not the caller's directory: say both
+  local function missing()
+    if not relative then
+      return "no such file: " .. path
+    end
+    return ("no such file: %s (resolved to %s; relative paths resolve against the %s root %s, "
+      .. "not the current directory: pass an absolute path or one relative to that root)")
+      :format(input.file, path, idx.workspace and "workspace" or "project", idx.root)
+  end
   local file = idx:rel(path)
   local repo
   if file:sub(1, 1) == "/" then
     -- a file in another checkout (§14): it joins the index as an extra repository
     if vim.fn.filereadable(path) ~= 1 then
-      return nil, "no such file: " .. input.file
+      return nil, missing()
     end
     repo, file = idx:attach(path)
   else
@@ -56,8 +66,12 @@ function M.normalize(idx, input)
     repo = { dir = repo.dir, root = repo.root, attached = true }
   end
   local lines = read(idx, file)
-  if not lines or not valid(input.start, input["end"], 1, #lines) then
-    return nil, "--add requires a valid file range"
+  if not lines then
+    return nil, missing()
+  end
+  if not valid(input.start, input["end"], 1, #lines) then
+    return nil, ("--add requires a valid file range: %s has %d lines (resolved to %s)")
+      :format(input.file, #lines, path)
   end
   local first, last = input.start, input["end"]
   local fp = fingerprint(lines, first, last)

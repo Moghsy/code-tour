@@ -16,10 +16,11 @@ local function backend(choice)
 end
 
 -- Deliver to the agent. In "auto" mode an authoring origin recorded by the CLI means
--- Herdr, so it takes the Herdr route.
-function M.deliver(origin, root, text, action, callback, set_origin, choice)
+-- Herdr, so it takes the Herdr route. `fresh`, when given, rebuilds the text at the moment
+-- of sending (nil: nothing to send any more); a backend that sends later calls it.
+function M.deliver(origin, root, text, action, callback, set_origin, choice, fresh)
   local selected = choice == "auto" and origin and "herdr" or choice
-  return backend(selected).deliver(origin, root, text, action, callback, set_origin)
+  return backend(selected).deliver(origin, root, text, action, callback, set_origin, fresh)
 end
 
 return M

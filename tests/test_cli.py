@@ -337,6 +337,30 @@ class RPCIntegrationTests(unittest.TestCase):
         self.run_cli('--pane', address, data=json.dumps(invalid), expected=1)
         self.assertEqual(cli.rpc(address, 'return require("tour").state().stops[1].note'), 'Review')
 
+    def test_lesson_ask_answer_and_reply_over_real_rpc(self):
+        address = self.addresses[0]
+        self.run_cli('--pane', address, 'source.lua:1-3')
+        token = cli.rpc(address, 'return require("tour").state().id')
+        self.assertFalse(json.loads(self.run_cli('lesson', 'status', '--pane', address).stdout)['enabled'])
+        self.run_cli('lesson', 'ask', '1.1', '--pane', address, '--tour', token, data='What is returned?', expected=1)
+        cli.rpc(address, 'require("tour").state().opts.lesson=true')
+        try:
+            self.assertTrue(json.loads(self.run_cli('lesson', 'status', '--pane', address).stdout)['enabled'])
+            asked = json.loads(self.run_cli('lesson', 'ask', '1.1', '--pane', address, '--tour', token,
+                                            data='What is returned?').stdout)
+            self.assertEqual(asked['asked'], '1.1')
+            prompt = cli.rpc(address, '''require("code-tour.conversation").deliver=function(_,_,_,_,cb) cb(true) end
+                return require("tour").ask("3", "stay")''')
+            self.assertIn('[code-tour lesson answer]', prompt)
+            self.assertIn(' lesson reply 1.1 ', prompt)
+            self.run_cli('lesson', 'reply', '1.1', '--pane', address, '--tour', 'stale-token', data='Late', expected=1)
+            self.run_cli('lesson', 'reply', '1.1', '--pane', address, '--tour', token, data='Yes: x + y is 3.')
+            self.assertEqual(cli.rpc(address, 'return require("code-tour.lesson").turns(require("tour").state().stops[1])[1].reply'),
+                             'Yes: x + y is 3.')
+            self.assertEqual(cli.rpc(address, 'return #require("tour").state().stops[1].thread'), 0)
+        finally:
+            cli.rpc(address, 'require("tour").state().opts.lesson=nil')
+
     def test_late_answer_cannot_enter_a_replaced_tour(self):
         address = self.addresses[0]
         self.run_cli('--pane', address, 'source.lua:1-3')

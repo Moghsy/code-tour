@@ -33,3 +33,4 @@ Use the supplied reply command and keep its pane, tour token, and target ID. Ans
 - For ordinary replies, editor ambiguity, or reader keybindings, see [editor requests and controls](references/editor-requests.md).
 - For explicitly saving or reopening a tour, stale notes, or `[code-tour saved regeneration]`, see [saved tours and recovery](references/saved-tours.md).
 - For a codebase question backed by the store, see [knowledge queries](references/ast-tours.md#query-the-code-graph).
+- `[code-tour lesson answer]` comes from lesson mode: a learner answering a tutor's question in a box. It belongs to the tutoring session that asked it; answer through its `lesson reply` command, never with `--answer`.

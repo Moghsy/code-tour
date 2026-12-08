@@ -72,6 +72,8 @@ opts = {
 }
 ```
 
+`lesson = true` turns on lesson mode, in which a tutoring agent asks you questions in the boxes and replies to your answers (see [specs/core.md](specs/core.md#lesson-mode)). It is off by default.
+
 `agent` controls how questions and explain requests get back to your agent. Without Herdr, set `"clipboard"` (or `"auto"`, which falls back to it) to copy the prompt for pasting into the agent. A custom `send` function can use tmux, a terminal API or anything else. Every key action, the agent backends and the remaining options are in [specs/core.md](specs/core.md#configuration).
 
 The commands, tour format and saved tours are also in [specs/core.md](specs/core.md), and AST-backed tours (code representation, extraction, routing, streaming) in [specs/ast-graph.md](specs/ast-graph.md).

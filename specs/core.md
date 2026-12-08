@@ -66,6 +66,20 @@ Overviews stay concise. Subpart notes explain the mechanism in more detail: the 
 
 Explanation requests send only the selected code or a small call-site neighborhood, the relevant box note/ID, requested extra context, nearby example values and the exact `--fill ID --pane P --tour TOKEN` command. They do not resend the full tour outline or unrelated explanation notes. Definition requests give a source location for the agent to read on demand. The full placement snapshot stays inside Neovim, so compact requests still retain stable reply placement through concurrent insertions. Default fill adds the selected range at its saved location; nested calls may use other files. Definition requests replace their call-site placeholder or refine their target box. Advanced `--after N` and `--into N.K` (`--int`) still resolve against the saved snapshot; use only IDs explicitly supplied for that request. Selection/refinement fills visit their result unless the user is typing; inspected call fills enter only while the reader is still waiting at the caller. Answers update their original thread without moving the reader.
 
+## Lesson mode
+
+Opt-in with `lesson = true`. A tutoring agent (such as the tutor plugin's code-tour add-on) teaches through a tour: it asks the reader a question in a box, usually before that box's explanation is written, and replies to the answer.
+
+```sh
+code-tour lesson status                                   # {"enabled": bool, "tour": ID, "ast": bool}
+code-tour lesson ask n1.r2 --tour T <<< "What happens if charge() throws?"
+code-tour lesson reply n1.r2 --tour T <<< "Not a rollback: …"
+```
+
+A box is named by its AST address (`n1`, `n1.r2`) or by `S.K`. `ask` takes the reader to the box unless they are typing, and shows the question under the box; an unwritten explanation says it follows the answer. While the question is open, the ask key (`<leader>ar`) answers it instead of asking about the code. The answer goes to the agent as `[code-tour lesson answer]` with the box, its lines, the question, the answer and the exact `lesson reply BOX --pane P --tour T` command. One open question per box, and a reply needs an answer first. With lesson mode off, `ask` and `reply` are refused and nothing else changes.
+
+Lesson turns belong to the reader, not to the code: they are kept for the editor session only, never in the `.code-tour/` store, the box's Q&A thread or saved tours. A new tour clears them, `code-tour adjust` keeps them (AST boxes are keyed by address), and cancelling marks unanswered replies as cancelled. All of it lives in `lua/code-tour/lesson.lua` and its call sites.
+
 ## Review diffs
 
 Ask for a diff in the `<leader>aE` context, such as “Explain the diff against HEAD.” The agent returns its explanation using `--fill ID --review`, adding `--base REF` when a different Git base is requested. Diff data survives fills into an existing snippet and updates only the requested range. `:CodeTourReview [REF]` also enables diffs directly for the existing tour without an agent request.
@@ -108,6 +122,7 @@ All options are passed to `require("code-tour").setup(opts)`:
 | `saved_batch_chars` | `40000` | Approximate captured-code characters per regeneration batch |
 | `saved_request_timeout_ms` | `300000` | Timeout per regeneration batch |
 | `saved_reuse_unverified` | `true` | Reuse unverified authored prose while its saved code is unchanged |
+| `lesson` | `false` | Lesson mode: let a tutoring agent ask questions in boxes (see [Lesson mode](#lesson-mode)) |
 
 ### Agent backends
 
@@ -200,6 +215,7 @@ XDG_STATE_HOME=/tmp/code-tour-tests nvim --clean --headless -l tests/run.lua
 nvim --clean --headless -l tests/scroll.lua
 nvim --clean --headless -l tests/review.lua
 nvim --clean --headless -l tests/conversation.lua
+nvim --clean --headless -l tests/lesson.lua
 nvim --clean --headless -l tests/selection.lua
 nvim --clean --headless -l tests/render.lua
 nvim --clean --headless -l tests/inactive.lua

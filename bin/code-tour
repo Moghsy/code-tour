@@ -1224,6 +1224,47 @@ def values_main(argv):
     return 0
 
 
+def lesson_main(argv):
+    parser = argparse.ArgumentParser(prog='code-tour lesson',
+        description='Lesson mode (opt-in with lesson = true in setup): a tutor asks the reader a question '
+                    'in a box and replies to the answer. Questions and replies are Markdown on stdin.')
+    parser.add_argument('operation', choices=('status', 'ask', 'reply'))
+    parser.add_argument('box', nargs='?', help='The box: an AST address such as n1 or n1.r2, or S.K')
+    parser.add_argument('--tour', help='Tour identity (required for ask and reply)')
+    parser.add_argument('--file', type=Path, help='Read the Markdown from a file instead of stdin')
+    parser.add_argument('--pane')
+    parser.add_argument('--project', type=Path)
+    parser.add_argument('--agent-session')
+    args = parser.parse_args(argv)
+    if args.operation != 'status' and not (args.box and args.tour):
+        parser.error(f'{args.operation} needs a box and --tour')
+    root = (args.project or Path.cwd()).resolve()
+    if not args.project and not os.environ.get('CODE_TOUR_CONFIG'):
+        git = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        if git.returncode == 0: root = Path(git.stdout.strip()).resolve()
+    target = choose(instances(), args.pane, session_key(args), root, [])
+    if target is None:
+        if args.operation == 'status':
+            print(json.dumps(dict(enabled=False, editor=False)))
+            return 0
+        raise RuntimeError('No matching editor; supply the --pane from the tour')
+    if args.operation == 'status':
+        result = deliver(target, 'lesson_status', [])
+    else:
+        text = args.file.read_text() if args.file else sys.stdin.read()
+        if not text.strip():
+            parser.error('the Markdown on stdin is empty')
+        result = deliver(target, 'lesson_' + args.operation, [args.box, text], args.tour)
+    remember(session_key(args), target)
+    if args.operation == 'ask' and isinstance(result, dict) and result.get('navigate'):
+        try:
+            focus(target)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            pass
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def agent_main(argv):
     parser = argparse.ArgumentParser(prog='code-tour agent')
     parser.add_argument('operation', choices=('install', 'uninstall'))
@@ -1298,6 +1339,8 @@ def main(argv=None):
         return store_main(argv[1:])
     if argv and argv[0] == 'scenario':
         return scenario_main(argv[1:])
+    if argv and argv[0] == 'lesson':
+        return lesson_main(argv[1:])
     if argv and argv[0] == 'values':
         return values_main(argv[1:])
     if argv and argv[0] == 'agent':

@@ -3,6 +3,7 @@ local M = {}
 local model = require("code-tour.model")
 local stops = require("code-tour.stops")
 local markdown = require("code-tour.markdown")
+local lesson = require("code-tour.lesson")
 local layout
 local copy_view
 local function valid(win)
@@ -168,15 +169,22 @@ local function thread_turns(box)
   return turns
 end
 
+-- Lesson turns (lesson mode) follow the box's own Q&A; they show even before the
+-- explanation is written, since the explanation usually follows the answer.
+local function lesson_turns(box)
+  local keys = require("code-tour.keys")
+  return lesson.render(box, keys.lhs("ask") or ":CodeTourAsk")
+end
+
 local function thread_lines(box)
-  return thread_turns(box)
+  return vim.list_extend(thread_turns(box), lesson_turns(box))
 end
 
 -- Pages for the whole thread: each turn is paginated on its own. Returns pages, the first
 -- page of each turn, and the turn each page belongs to.
 local function thread_pages(box, width, height)
   local pages, firsts, owner = {}, {}, {}
-  for turn, text in ipairs(thread_turns(box)) do
+  for turn, text in ipairs(thread_lines(box)) do
     firsts[#firsts + 1] = #pages + 1
     local made = markdown.pages(text, width, height)
     for _ = 1, #made do owner[#pages + _] = turn end
@@ -187,6 +195,11 @@ end
 
 function M.build(state, stop, box)
   local note, ready = stops.note(box)
+  local raw = note
+  local lessons = #lesson.turns(box) > 0
+  -- Unwritten: a saved box still loading, an AST box being written, a streamed placeholder.
+  local unwritten = not ready or box.writing or (box == stop and stop.placeholder ~= nil)
+  if unwritten and lessons then note = lesson.placeholder(box) or note end
   local info = vim.fn.getwininfo(state.win)[1]
   local available = math.max(4, vim.api.nvim_win_get_width(state.win) - info.textoff)
   local first = math.min(box.start, vim.api.nvim_buf_line_count(stop.buf))
@@ -197,7 +210,7 @@ function M.build(state, stop, box)
   local width = math.min(100, available - indent)
   local height = vim.api.nvim_win_get_height(state.win)
   local minimum_code = math.min(box["end"] - box.start + 1, math.max(3, math.floor(height / 3)))
-  local has_qa = ready and #box.thread > 0
+  local has_qa = (ready and #box.thread > 0) or lessons
   local calls = stops.calls_in(state.stops, stop, box)
   local hints = footer_hint(width, #calls > 0, stop._parent_stop)
   if box == stop and stop.test_example then
@@ -276,10 +289,10 @@ function M.build(state, stop, box)
     width = width,
     indent = indent,
     text = note .. (has_qa and ("\n\nQ&A\n" .. table.concat(thread, "\n\n")) or ""),
-    guard = function() return stops.note(box) == note end,
+    guard = function() return stops.note(box) == raw end,
     current_text = function()
       local current_note, available_note = stops.note(box)
-      local current_thread = available_note and thread_lines(box) or {}
+      local current_thread = (available_note or #lesson.turns(box) > 0) and thread_lines(box) or {}
       return current_note .. (#current_thread > 0 and ("\n\nQ&A\n" .. table.concat(current_thread, "\n\n")) or "")
     end,
     cursor_col = box.byte_range and box.byte_range.start[2] or nil,

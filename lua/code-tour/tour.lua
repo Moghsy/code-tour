@@ -10,6 +10,7 @@ local requests = require("code-tour.requests")
 local saved = require("code-tour.saved")
 local source_engine = require("code-tour.source")
 local library = require("code-tour.library")
+local lesson = require("code-tour.lesson")
 local ns = vim.api.nvim_create_namespace("CodeTourSource")
 local s =
   { stops = {}, stop = 1, box = 1, page = 1, note_page = 1, visible = false, pending = {}, questions = {}, opts = {} }
@@ -388,6 +389,7 @@ local function activate(data, opts, root, append, review, base)
     s.id = vim.fn.sha256(tostring(vim.uv.hrtime()) .. vim.fn.getpid()):sub(1, 16)
     s.adjusted = nil
     s.stops, s.pending, s.questions, s.frames, s.walk_index, s.zoom = {}, {}, {}, {}, nil, nil
+    lesson.reset()
     s.stop, s.box = 1, 1
     s.ast, s.rebase = nil, nil
   end
@@ -1885,10 +1887,15 @@ local function generation()
   return true
 end
 
+local lesson_answer
+
 function M.ask(question, action, selected)
   local stop, box = current()
   if not stop then
     return
+  end
+  if lesson.enabled(s.opts) and lesson.pending(box) then
+    return lesson_answer(stop, box, question, action)
   end
   local _, ready = stops.note(box)
   assert(ready, "Regenerate this explanation before asking a question")
@@ -1961,6 +1968,102 @@ function M.ask(question, action, selected)
   s.page = "latest"
   render(false)
   return prompt
+end
+
+-- Lesson mode (see code-tour.lesson): the box a tutor names, by AST address (n1, n1.r2)
+-- or by S.K.
+local function lesson_box(id)
+  assert(type(id) == "string" and id ~= "", "Name the box, such as n1.r2 or 3.1")
+  if id:match("^n%d+") then
+    local anchor = id:gsub("%.overview$", "")
+    for _, stop in ipairs(s.stops) do
+      for _, box in ipairs(stops.boxes(stop)) do
+        if box.anchor == anchor then return stop, box end
+      end
+    end
+  else
+    local i, k = id:match("^(%d+)%.(%d+)$")
+    local stop = i and s.stops[tonumber(i)]
+    local box = stop and stops.boxes(stop)[tonumber(k)]
+    if box then return stop, box end
+  end
+  error("No box " .. id .. " in this tour")
+end
+
+local function lesson_label(stop, box)
+  return box.anchor or box_id(stop, box)
+end
+
+local function lesson_command(action, id)
+  return vim.fn.shellescape(cli_path()) .. " lesson " .. action .. " " .. id
+    .. " --pane " .. vim.fn.shellescape(vim.v.servername) .. " --tour " .. s.id
+end
+
+lesson_answer = function(stop, box, text, action)
+  if not text or text == "" then
+    composer.open({
+      title = "Answer the tutor · box " .. lesson_label(stop, box),
+      kind = "lesson",
+      footer = " ^S send · ^F send and follow · ^A paste · ^B save · Esc normal · q close ",
+      submit = function(value, mode)
+        if current() ~= stop or select(2, current()) ~= box then
+          notify("Box changed; reopen the answer")
+          return
+        end
+        lesson_answer(stop, box, value, mode == true and "follow" or (mode or "stay"))
+      end,
+    })
+    return
+  end
+  local id = lesson_label(stop, box)
+  local turn = lesson.answer(box, text)
+  local prompt = lesson.request({ tour = tour_path(), box = id, file = stop.file, start = box.start,
+    ["end"] = box["end"], prompt = turn.prompt, answer = text, reply = lesson_command("reply", id) })
+  started("Sending your answer to the tutor…")
+  deliver(prompt, action, function(ok, err)
+    if not ok then
+      turn.error = tostring(err)
+      notify(err)
+    elseif err then
+      notify(err)
+    end
+    render(false)
+  end)
+  s.page = "latest"
+  render(false)
+  return prompt
+end
+
+-- Whether lesson mode is on; a tutor checks this before teaching in the editor.
+function M.lesson_status()
+  return { enabled = lesson.enabled(s.opts), tour = s.id, ast = s.ast ~= nil }
+end
+
+-- A tutor poses a question in a box. The reader is taken there unless they are typing.
+function M.lesson_ask(id, text)
+  assert(lesson.enabled(s.opts), "Lesson mode is off: set lesson = true in code-tour's setup")
+  local stop, box = lesson_box(id)
+  lesson.ask(box, text)
+  if typing() then
+    s.arrival = { stop = stop, box = box }
+    notify("The tutor asked a question in box " .. id, vim.log.levels.INFO)
+  else
+    s.stop, s.box = locate(stop, box)
+    reset_pages()
+    s.page = "latest"
+    if s.visible then render(true) end
+  end
+  return { asked = id, navigate = not typing() }
+end
+
+-- The tutor's reply to the reader's answer; the reader is never moved.
+function M.lesson_reply(id, text)
+  assert(lesson.enabled(s.opts), "Lesson mode is off: set lesson = true in code-tour's setup")
+  local _, box = lesson_box(id)
+  lesson.reply(box, text)
+  if select(2, current()) == box then s.page = "latest" end
+  if not typing() then render(false) end
+  return { replied = id }
 end
 
 function M.answer(text, id)
@@ -2839,6 +2942,7 @@ function M.load(path)
 end
 function M.cancel()
   saved.cancel(s)
+  lesson.cancel()
   for _, queue in pairs(s.questions) do
     for _, request in ipairs(queue) do
       if not request.turn.answer then
@@ -2916,6 +3020,7 @@ function M.setup(opts)
     assert(type(value) == "number" and value > 0 and value == math.floor(value), name .. " must be a positive integer")
   end
   assert(type(s.opts.saved_reuse_unverified) == "boolean", "saved_reuse_unverified must be a boolean")
+  assert(s.opts.lesson == nil or type(s.opts.lesson) == "boolean", "lesson must be a boolean")
   require("code-tour.ast").setup(s.opts.ast)
   -- only an editor someone is looking at speaks for the user; scripts and tests have no UI
   local function remember()

@@ -27,6 +27,23 @@ class SelectionTests(unittest.TestCase):
         self.root = Path('/tmp/workspace')
         self.one = dict(address='/one', instance_id='one', cwd=str(self.root), pane_id='w1:p1')
         self.two = dict(address='/two', instance_id='two', cwd=str(self.root / 'sub'), pane_id='w1:p2')
+        outside = {k: v for k, v in os.environ.items() if k not in ('HERDR_SESSION', 'HERDR_WORKSPACE_ID')}
+        environment = patch.dict(os.environ, outside, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_herdr_keeps_tours_in_the_callers_workspace(self):
+        os.environ.update(HERDR_SESSION='s', HERDR_WORKSPACE_ID='w1')
+        mine = dict(self.one, session='s', workspace_id='w1')
+        other = dict(self.two, session='s', workspace_id='w2', pane_id='w2:p1')
+        elsewhere = dict(self.two, address='/three', instance_id='three', session='t', workspace_id='w1')
+        self.assertEqual(cli.choose([mine, other, elsewhere], None, None, self.root, []), mine)
+        self.assertIsNone(cli.choose([other, elsewhere], None, None, self.root, []))
+        key = 'code-tour-test-ws-' + str(os.getpid())
+        cli.remember(key, other)
+        self.assertEqual(cli.choose([mine, other], None, key, self.root, []), mine)
+        # only an explicit --pane reaches another workspace
+        self.assertEqual(cli.choose([mine, other], 'w2:p1', None, self.root, []), other)
 
     def test_ambiguity_is_not_resolved_by_focus_or_closer_cwd(self):
         with self.assertRaises(cli.Ambiguous):

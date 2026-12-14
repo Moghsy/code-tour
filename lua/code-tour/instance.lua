@@ -21,6 +21,7 @@ function M.register()
     session = vim.env.HERDR_SESSION,
     pane_id = vim.env.HERDR_PANE_ID,
     tab_id = vim.env.HERDR_TAB_ID,
+    workspace_id = vim.env.HERDR_WORKSPACE_ID,
   }
   local temporary = path .. ".tmp"
   vim.fn.writefile({ vim.json.encode(record) }, temporary)

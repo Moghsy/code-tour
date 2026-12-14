@@ -203,7 +203,8 @@ def inspect(address):
       return {editor_pid=vim.fn.getpid(),
       instance_id=require("code-tour.instance").id(), address=vim.v.servername,
       cwd=vim.fn.getcwd(), session=vim.env.HERDR_SESSION,
-      pane_id=vim.env.HERDR_PANE_ID, tab_id=vim.env.HERDR_TAB_ID}''', [plugin])
+      pane_id=vim.env.HERDR_PANE_ID, tab_id=vim.env.HERDR_TAB_ID,
+      workspace_id=vim.env.HERDR_WORKSPACE_ID}''', [plugin])
 
 
 def deliver(target, method, arguments, token=None, timeout=3):
@@ -256,6 +257,12 @@ def remember(key, target):
     os.replace(temporary, path)
 
 
+def here():
+    """The caller's Herdr session and workspace, or None outside Herdr."""
+    session, workspace = os.environ.get('HERDR_SESSION'), os.environ.get('HERDR_WORKSPACE_ID')
+    return (session, workspace) if session and workspace else None
+
+
 def choose(live, pane, key, root, files):
     if pane:
         matches = [item for item in live if pane in (item.get('pane_id'), item['address'],
@@ -265,6 +272,9 @@ def choose(live, pane, key, root, files):
         if not matches and Path(pane).is_socket():
             return inspect(pane)
         raise RuntimeError('Pane is missing, ambiguous, or has no registered tour plugin: ' + pane)
+    # Under Herdr a tour opens in the caller's own workspace; only --pane reaches another one.
+    if here():
+        live = [item for item in live if (item.get('session'), item.get('workspace_id')) == here()]
     if key:
         try:
             cached = json.loads(cache_path(key).read_text())
@@ -308,6 +318,8 @@ def launch(root):
     if not session:
         raise RuntimeError('No Neovim instance with code-tour loaded was found. Start Neovim (it registers itself) or pass --pane SOCKET; automatic launch needs a Herdr session.')
     args = ['tab', 'create', '--cwd', str(root), '--label', 'Code tour', '--no-focus']
+    if here():
+        args += ['--workspace', here()[1]]
     for name in ('NVIM_APPNAME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'):
         if os.environ.get(name):
             args += ['--env', name + '=' + os.environ[name]]

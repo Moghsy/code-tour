@@ -1,6 +1,6 @@
 # code-tour.nvim specification
 
-Behavior reference for the plugin, CLI and tour format. For install and quick start see the [README](../README.md); for the agent workflow see the [authoring skill](../skills/code-tour/SKILL.md).
+Behavior reference for the plugin, CLI and tour format. For install and quick start see the [README](../README.md); for the agent workflow see the [authoring skill](../skills/code-tour/SKILL.md), which points to one file per task under `references/`.
 
 ## Rendering
 

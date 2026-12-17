@@ -4,6 +4,13 @@ A functional view is a behaviour sketch: one page per method that the reader rea
 
 ## Workflow
 
+Show a behaviour sketch, not an AST tour:
+
+1. Run `code-tour functional ENTRY…` (entries as for `code-tour ast`). It prints the skeleton per symbol: sections (`r1 21-28 guard`), each early exit with the assertion passing it establishes, the calls to write as phrases, the simple calls to inline, the changes, and the summary's returns, changes and throws. It ends with the file to write and the show command. A fallback means no functional view: say so.
+2. Read the source, and the source of every phrase call, so that each phrase says what the call achieves.
+3. Write the sketch to the named file with your file tool: one `## n1` section per symbol, in the format below. Mark a call as `[phrase](s5)`, an example value as `{= value}` right after its name, and an assertion as `{assert: claim}` at the end of its check line.
+4. Run the show command. It checks the sketch against the skeleton: fix every `warning:` (a phrase call left out, an exit without `→`, a change without `Effect:`) and run it again. The reader sees the sketch with a badge on each phrase, and the source after it.
+
 ```
 code-tour functional shop.order.OrderService#checkout          # prints the skeleton, the file to write and the show command
 # write the sketch file

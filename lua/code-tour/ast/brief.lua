@@ -21,7 +21,7 @@ function M.build(live, id, ctx)
   assert(not live:changed(sn), "Source changed; rebuild with code-tour ast")
   live:apply_edge_notes()
   local out = {
-    "Follow the AST writing rules in skills/code-tour/SKILL.md.",
+    "Follow the AST writing rules in skills/code-tour/references/tours.md and references/ast-tours.md.",
     ("Snippet %s · %s · %s detail"):format(id, sn.tier, live.detail),
   }
   local function add(line)

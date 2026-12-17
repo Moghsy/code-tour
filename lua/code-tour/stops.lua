@@ -240,8 +240,8 @@ function M.normalize(input, root)
         assert(type(d) == "table" and (d.kind == "assert" or d.kind == "example"),
           "Decoration kind must be assert or example")
         assert(integer(d.line, stop.start, stop["end"]), "Decoration outside stop")
-        assert(type(d.text) == "string" and d.text ~= "", "Decoration needs text")
-        assert(d.col == nil or (type(d.col) == "number" and d.col >= 0), "Decoration column must be a byte offset")
+        assert(type(d.text) == "string" and d.text:find("%S"), "Decoration needs text")
+        assert(d.col == nil or integer(d.col, 0, math.huge), "Decoration column must be a byte offset")
       end
     end
     identity(stop)

@@ -1278,8 +1278,8 @@ class FunctionalViewTests(unittest.TestCase):
         text = '\n'.join(warnings)
         self.assertIn('links to s9, which is not a call', text)
         self.assertIn('s2 b.g → B.g() | C.g() has no phrase', text)
-        self.assertIn('1 early exits in the code but 0', text)
-        self.assertIn('line 3 calls code with an effect; start it with `Effect:`', text)
+        self.assertIn('1 early exits in the code (x < 0 → return 0) but 0', text)
+        self.assertIn('line 3 calls bump, which can change something outside A.f(int); start the line with `Effect:`', text)
         self.assertIn('changes this.count but no step starts with `Effect:`', text)
 
     def test_stops_put_the_sketch_before_its_source(self):
@@ -1305,6 +1305,137 @@ class FunctionalViewTests(unittest.TestCase):
             self.assertEqual(stops, [])
             self.assertIn('no `## n1` section', warnings[0])
 
+    def test_empty_markup_is_dropped_with_a_warning(self):
+        # an empty decoration used to reach the editor, which refuses it and shows nothing
+        out, _, decorations, warnings = cli.render_sketch(['    x {= } y {assert:}'], self.symbol)
+        self.assertEqual(out, ['    x y'])
+        self.assertEqual(decorations, [])
+        self.assertTrue(any('empty `{= }`' in w for w in warnings))
+        self.assertTrue(any('empty `{assert: }`' in w for w in warnings))
+
+    def test_a_value_with_nothing_before_it_keeps_the_indent(self):
+        out, _, decorations, _ = cli.render_sketch(['    {= 5} at start'], self.symbol)
+        self.assertEqual(out, ['    at start'])
+        self.assertEqual(decorations, [dict(kind='example', line=1, col=None, text='5')])
+
+    def test_nested_brackets_and_braces_and_utf8_columns(self):
+        out, calls, decorations, warnings = cli.render_sketch(
+            ['\tm {= {a: 1}} ≥ × [the [first] bump](s1)'], self.symbol)
+        self.assertEqual(out, ['\tm ≥ × the [first] bump'])
+        start = len('\tm ≥ × '.encode())
+        self.assertEqual((calls[0]['start_col'], calls[0]['end_col']), (start, start + len('the [first] bump')))
+        self.assertEqual(decorations, [dict(kind='example', line=1, col=2, text='{a: 1}')])
+        self.assertFalse(any('did not parse' in w for w in warnings))
+
+    def test_markup_that_does_not_parse_is_named(self):
+        _, _, _, warnings = cli.render_sketch(['    [a [b [c]]](s1) {= x'], self.symbol)
+        self.assertTrue(any('did not parse' in w for w in warnings))
+
+    def test_a_library_link_is_named_not_dropped_silently(self):
+        symbol = dict(self.symbol, sites=dict(self.symbol['sites'], s3={'id': 's3', 'text': 'trim', 'class': 'library'}))
+        _, calls, _, warnings = cli.render_sketch(['    [trim it](s3)'], symbol)
+        self.assertEqual(calls, [])
+        self.assertTrue(any('library call with no source' in w for w in warnings))
+
+    def test_the_exit_warning_lists_the_exits(self):
+        _, _, _, warnings = cli.render_sketch(['f(x): add one'], self.symbol)
+        self.assertTrue(any('x < 0 → return 0' in w for w in warnings))
+
+    def test_headings_name_sections_many_ways(self):
+        warnings = []
+        sections = cli.parse_sketch('pre\n# T\n## n1 A.f(int)\nf\n## n1\n```text\ng\n```\n'
+                                    '## B.g(int, String) ##\r\nh\r\n', warnings)
+        self.assertEqual(sections, {'n1': ['g'], 'B.g(int, String)': ['h']})
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual(cli.parse_sketch('f(x): y\n    Returns z\n'), {'n1': ['f(x): y', '    Returns z']})
+        symbols = [dict(n='n1', symbol='java:a.A#f(int)', label='A.f(int)'),
+                   dict(n='n2', symbol='java:a.A#f(int[])', label='A.f(int[])'),
+                   dict(n='n3', symbol='java:a.A#fAll()', label='A.fAll()')]
+        def pick(heading):
+            return [cli.sketch_section(s, symbols, {heading: []}) for s in symbols]
+        self.assertEqual(pick('a.A#f(int)'), ['a.A#f(int)', None, None])
+        self.assertEqual(pick('A.f(int[])'), [None, 'A.f(int[])', None])
+        self.assertEqual(pick('A#f'), [None, None, None])  # two overloads: ambiguous
+        self.assertEqual(pick('A#fAll'), [None, None, 'A#fAll'])  # no prefix match on A#f
+        self.assertEqual(pick('n2'), [None, 'n2', None])
+
+    def test_colliding_file_names_and_unmatched_sections(self):
+        other = dict(self.symbol, n='n2', symbol='java:b.A#f(int)')
+        with tempfile.TemporaryDirectory() as root:
+            stops, warnings = cli.sketch_stops(dict(root=root, symbols=[self.symbol, other]),
+                                               {'n1': ['f: one'], 'n2': ['f: two'], 'n9': ['x']}, root)
+            files = [s['file'] for s in stops if s['title'].startswith('Functional')]
+            self.assertEqual(len(set(files)), 2)
+            self.assertEqual([Path(f).read_text() for f in files], ['f: one\n', 'f: two\n'])
+            self.assertTrue(any('`## n9` matches no entry' in w for w in warnings))
+
+    def test_parts_tile_with_blank_lines_and_a_title_on_line_two(self):
+        with tempfile.TemporaryDirectory() as root:
+            lines = ['f(x): add one', 'Refuse negatives', '    x < 0 → return 0', '', '', 'Count',
+                     '    Effect: [count](s1)', '', '    [next](s2)']
+            stops, _ = cli.sketch_stops(dict(root=root, symbols=[self.symbol]), {'n1': lines}, root)
+            parts = stops[0]['parts']
+            self.assertEqual([(p['start'], p['end']) for p in parts], [(1, 1), (2, 5), (6, 9)])
+            for part in parts:
+                for call in part.get('calls', []):
+                    self.assertTrue(part['start'] <= call['callsite']['start'] <= part['end'])
+
+    def test_exclude_is_idempotent_and_shared_by_worktrees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp) / 'main'
+            subprocess.run(['git', 'init', '-q', str(main)], check=True)
+            subprocess.run(['git', '-C', str(main), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q',
+                            '--allow-empty', '-m', 'x'], check=True)
+            subprocess.run(['git', '-C', str(main), 'worktree', 'add', '-q', str(Path(tmp) / 'wt')], check=True)
+            (main / '.git/info/exclude').write_text('foo')
+            for root in (Path(tmp) / 'wt', main, Path(tmp) / 'wt'):
+                cli.exclude_code_tour(root)
+            self.assertEqual((main / '.git/info/exclude').read_text(), 'foo\n.code-tour/\n')
+            cli.exclude_code_tour(Path(tmp))  # not a repository: nothing to do
+
+
+
+class FunctionalEditorTests(unittest.TestCase):
+    """specs/behaviour-sketch.md §8: `code-tour functional --sketch` shown in a live editor."""
+
+    setUpClass = classmethod(AstTourTests.setUpClass.__func__)
+    tearDownClass = classmethod(AstTourTests.tearDownClass.__func__)
+    setUp = AstTourTests.setUp
+    run_cli = AstTourTests.run_cli
+
+    def test_the_sketch_shows_with_badges_and_decorations_at_byte_columns(self):
+        sketch = self.root / 'sketch.md'
+        sketch.write_text('## OrderService.checkout(Order)\r\n'
+                          'checkout(order): charge once\r\n'
+                          '    Changes   order.paid\r\n'
+                          'Refuse\r\n'
+                          '\torder {= } is paid → throw   {assert: order ≠ paid}\r\n'
+                          '    order has no lines → return null {assert: lines ≥ 1}\r\n'
+                          'Price\r\n'
+                          '    total {= 1300} = [the sum × of [every] line](s5) {= ok}\r\n')
+        proc = self.run_cli('functional', 'shop.order.OrderService#checkout', '--sketch', str(sketch),
+                            '--pane', self.address)
+        self.assertIn('empty `{= }`', proc.stderr)
+        view = cli.rpc(self.address, """
+            local b = vim.api.nvim_get_current_buf()
+            local marks = {}
+            for _, m in ipairs(vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true })) do
+              local d = m[4]
+              if d.hl_group == "CodeTourCall" then marks[#marks + 1] = { "call", m[2], m[3], d.end_col }
+              elseif d.virt_text and d.virt_text[1][2]:find("^CodeTourSketch") then
+                marks[#marks + 1] = { d.virt_text[1][2], m[2], m[3], d.virt_text[1][1] }
+              end
+            end
+            return { name = vim.api.nvim_buf_get_name(b), lines = vim.api.nvim_buf_get_lines(b, 0, -1, false), marks = marks }""")
+        self.assertTrue(view['name'].endswith('.code-tour/sketches/OrderService.checkout-Order.txt'))
+        self.assertEqual(view['lines'][3], '\torder is paid → throw')
+        line = view['lines'][6]
+        start = line.encode().index('the sum'.encode())
+        self.assertIn(['call', 6, start, start + len('the sum × of [every] line'.encode())], view['marks'])
+        self.assertIn(['CodeTourSketchExample', 6, len('    total'), ' (1300)'], view['marks'])
+        self.assertIn(['CodeTourSketchExample', 6, 0, '   ok'], view['marks'])
+        self.assertIn(['CodeTourSketchAssert', 3, 0, '   order ≠ paid'], view['marks'])
+        self.assertIn(['CodeTourSketchAssert', 4, 0, '   lines ≥ 1'], view['marks'])
 
 if __name__ == '__main__':
     unittest.main()

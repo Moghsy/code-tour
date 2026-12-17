@@ -232,17 +232,18 @@ local function decorate(stop, box, layout)
   -- the check that establishes them, example values right after the name they belong to.
   for _, d in ipairs(stop.decorations or {}) do
     local row = math.min(d.line, count) - 1
+    local text = d.text:gsub("\n", " ")
     if d.kind == "assert" then
       vim.api.nvim_buf_set_extmark(stop.buf, ns, row, 0,
-        { virt_text = { { "   " .. d.text, "CodeTourSketchAssert" } }, virt_text_pos = "eol" })
+        { virt_text = { { "   " .. text, "CodeTourSketchAssert" } }, virt_text_pos = "eol" })
     else
       local line = vim.api.nvim_buf_get_lines(stop.buf, row, row + 1, false)[1] or ""
-      local label = { { " (" .. d.text .. ")", "CodeTourSketchExample" } }
+      local label = { { " (" .. text .. ")", "CodeTourSketchExample" } }
       if d.col and d.col <= #line then
         vim.api.nvim_buf_set_extmark(stop.buf, ns, row, d.col, { virt_text = label, virt_text_pos = "inline" })
       else
         vim.api.nvim_buf_set_extmark(stop.buf, ns, row, 0,
-          { virt_text = { { "   " .. d.text, "CodeTourSketchExample" } }, virt_text_pos = "eol" })
+          { virt_text = { { "   " .. text, "CodeTourSketchExample" } }, virt_text_pos = "eol" })
       end
     end
   end

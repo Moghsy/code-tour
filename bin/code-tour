@@ -1313,24 +1313,50 @@ def agent_main(argv):
 
 # The functional view (specs/behaviour-sketch.md) ----------------------------------------
 
-SKETCH_TOKEN = re.compile(r'\[([^\]\n]+)\]\((s\d+)\)|\{=\s*([^}\n]*?)\s*\}|\s*\{assert:\s*([^}\n]*?)\s*\}')
+# A phrase may hold one level of brackets and a value one level of braces.
+SKETCH_TOKEN = re.compile(r'\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\((s\d+)\)'
+                          r'|\{=\s*((?:[^{}\n]|\{[^{}\n]*\})*?)\s*\}'
+                          r'|\s*\{assert:\s*((?:[^{}\n]|\{[^{}\n]*\})*?)\s*\}')
+# Markup left in the text after rendering: a link, value or assertion that did not parse.
+SKETCH_LEFTOVER = re.compile(r'\]\(s\d+\)|\{=|\{assert:')
 
 
-def parse_sketch(text):
-    """Split a sketch file into {id: lines}: one `## n1` (or `## Type#method`) section per symbol."""
-    sections, current = {}, None
+def parse_sketch(text, warnings=None):
+    """Split a sketch file into {id: lines}: one `## n1` (or `## Type#method`) section per symbol.
+
+    `## n1 OrderService.checkout(Order)` is section n1. A file with no `##` heading is the
+    sketch of n1. Problems (duplicate sections, text outside any section) go to `warnings`.
+    """
+    warnings = [] if warnings is None else warnings
+    sections, current, preamble = {}, None, []
     for line in text.splitlines():
-        heading = re.match(r'^##\s+(\S+)\s*$', line)
+        heading = re.match(r'^##\s+(.+?)\s*#*\s*$', line)
         if heading:
             current = heading.group(1)
+            first = current.split()[0]
+            if re.fullmatch(r'n\d+', first):
+                current = first
+            if current in sections:
+                warnings.append(f'two `## {current}` sections; the last one is used')
             sections[current] = []
         elif current is not None:
             sections[current].append(line.rstrip())
+        elif line.strip() and not re.match(r'#\s', line):
+            preamble.append(line.rstrip())
+    if not sections and preamble:
+        sections['n1'] = preamble
+    elif preamble:
+        warnings.append(f'{len(preamble)} lines before the first `## n1` heading belong to no section and are left out')
     for key, lines in sections.items():
         while lines and not lines[-1].strip():
             lines.pop()
         while lines and not lines[0].strip():
             lines.pop(0)
+        # a sketch pasted inside a code fence: the fence is not part of it
+        if lines and re.fullmatch(r'\s*(```|~~~)\w*\s*', lines[0]):
+            lines.pop(0)
+            if lines and re.fullmatch(r'\s*(```|~~~)\s*', lines[-1]):
+                lines.pop()
     return sections
 
 
@@ -1358,16 +1384,34 @@ def render_sketch(lines, symbol):
                 if site not in sites:
                     warnings.append(f'{symbol["n"]}: line {number} links to {site}, which is not a call in {symbol["label"]}')
                     continue
+                if not sites[site].get('targets'):
+                    warnings.append(f'{symbol["n"]}: line {number} links to {site} {sites[site].get("text")}, a library '
+                                    'call with no source to open; write it without the link')
+                    continue
                 calls.append(dict(line=number, start_col=col, end_col=col + len(phrase.encode()), symbol=phrase, site=site))
             elif value is not None:
-                text = text.rstrip(' ')
-                decorations.append(dict(kind='example', line=number, col=len(text.encode()), text=value))
-            else:
+                if not value:
+                    warnings.append(f'{symbol["n"]}: line {number} has an empty `{{= }}`; give the value or remove it')
+                if text.strip():
+                    text = text.rstrip(' ')
+                    col = len(text.encode())
+                else:
+                    # no name before it: keep the indent, drop the space after, draw it at the end
+                    pos += len(line[pos:]) - len(line[pos:].lstrip(' '))
+                    col = None
+                if value:
+                    decorations.append(dict(kind='example', line=number, col=col, text=value))
+            elif claim:
                 decorations.append(dict(kind='assert', line=number, text=claim))
+            else:
+                warnings.append(f'{symbol["n"]}: line {number} has an empty `{{assert: }}`; state the claim or remove it')
         text += line[pos:]
         for d in decorations:
-            if d['line'] == number and d['kind'] == 'example' and d['col'] >= len(text.rstrip().encode()):
+            if d['line'] == number and d['kind'] == 'example' and (d['col'] or 0) >= len(text.rstrip().encode()):
                 d['col'] = None  # at the end of the line: drawn after it
+        if SKETCH_LEFTOVER.search(text):
+            warnings.append(f'{symbol["n"]}: line {number} has markup that did not parse: {text.strip()}; '
+                            'write `[phrase](sN)`, `{= value}` or `{assert: claim}`')
         out.append(text.rstrip())
     linked = {c['site'] for c in calls}
     for sec in symbol.get('sections', []):
@@ -1376,18 +1420,53 @@ def render_sketch(lines, symbol):
             if site.get('class') == 'phrase' and site_id not in linked:
                 warnings.append(f'{symbol["n"]}: {site_id} {site.get("text")} → {site.get("label")} has no phrase; '
                                 f'write it as [phrase]({site_id})')
-    exits = sum(len(sec.get('exits', [])) for sec in symbol.get('sections', []))
+    exits = [e for sec in symbol.get('sections', []) for e in sec.get('exits', [])]
     arrows = sum(1 for line in out if '→' in line)
-    if arrows < exits:
-        warnings.append(f'{symbol["n"]}: {exits} early exits in the code but {arrows} `→` lines in the sketch')
+    if arrows < len(exits):
+        listed = '; '.join(f'{e.get("condition")} → {e.get("outcome")}' for e in exits)
+        warnings.append(f'{symbol["n"]}: {len(exits)} early exits in the code ({listed}) but {arrows} `→` lines '
+                        'in the sketch; write each as `condition → outcome`')
     effect_lines = {c['line'] for c in calls if sites.get(c['site'], {}).get('effect')}
     for number in sorted(effect_lines):
         if not out[number - 1].lstrip().startswith('Effect:'):
-            warnings.append(f'{symbol["n"]}: line {number} calls code with an effect; start it with `Effect:`')
+            names = ', '.join(sites[c['site']].get('text', c['site']) for c in calls
+                              if c['line'] == number and sites[c['site']].get('effect'))
+            warnings.append(f'{symbol["n"]}: line {number} calls {names}, which can change something outside '
+                            f'{symbol["label"]}; start the line with `Effect:`')
     if symbol.get('summary', {}).get('changes') and not any(line.lstrip().startswith('Effect:') for line in out):
         warnings.append(f'{symbol["n"]}: {symbol["label"]} changes {", ".join(symbol["summary"]["changes"])} '
                         'but no step starts with `Effect:`')
     return out, calls, decorations, warnings
+
+
+def sketch_section(symbol, symbols, sections):
+    """The heading of the section that sketches `symbol`: its n id, its symbol id or its label,
+    with or without the parameters and the package, as long as no other entry matches too."""
+    def norm(name):
+        return re.sub(r'\s+', '', re.sub(r'^\w+:', '', name)).replace('#', '.')
+
+    def bare(name):
+        return name.split('(')[0]
+
+    def names(sym):
+        return {norm(sym['symbol']), norm(sym['label'])}
+
+    def matches(heading, sym):
+        h = norm(heading)
+        if h == sym['n'] or h in names(sym):
+            return 'exact'
+        if '(' in h:
+            return 'loose' if any(n.endswith('.' + h) for n in names(sym)) else None
+        return 'loose' if any(bare(n) == h or bare(n).endswith('.' + h) for n in names(sym)) else None
+
+    for heading in sections:
+        if matches(heading, symbol) == 'exact':
+            return heading
+    for heading in sections:
+        if matches(heading, symbol) == 'loose' and not any(
+                matches(heading, other) for other in symbols if other is not symbol):
+            return heading
+    return None
 
 
 def exclude_code_tour(root):
@@ -1411,34 +1490,32 @@ def sketch_stops(skeleton, sections, root):
     folder = Path(root) / '.code-tour' / 'sketches'
     folder.mkdir(parents=True, exist_ok=True)
     exclude_code_tour(root)
+    used, names = set(), set()
     for symbol in skeleton['symbols']:
-        key = next((k for k in (symbol['n'], symbol['symbol'], symbol['label']) if k in sections), None)
-        if key is None:
-            key = next((k for k in sections if symbol['label'].replace('.', '#', 1).startswith(k.split('(')[0])), None)
+        key = sketch_section(symbol, skeleton['symbols'], sections)
         if key is None:
             warnings.append(f'{symbol["n"]}: no `## {symbol["n"]}` section in the sketch file; {symbol["label"]} left out')
             continue
+        used.add(key)
         lines, calls, decorations, more = render_sketch(sections[key], symbol)
         warnings.extend(more)
         if not lines:
             warnings.append(f'{symbol["n"]}: the sketch is empty')
             continue
-        name = re.sub(r'[^A-Za-z0-9_.-]+', '-', symbol['label']).strip('-') + '.txt'
-        path = folder / name
+        name = re.sub(r'[^A-Za-z0-9_.-]+', '-', symbol['label']).strip('-')[:120]
+        if name in names:  # overloads that differ only in punctuation, or one label in two packages
+            name += '-' + hashlib.sha1(symbol['symbol'].encode()).hexdigest()[:8]
+        names.add(name)
+        path = folder / (name + '.txt')
         path.write_text('\n'.join(lines) + '\n')
         heads = [i for i, line in enumerate(lines, 1) if i > 1 and line and not line[0].isspace()]
         bounds = [1] + heads
         parts = []
         for k, start in enumerate(bounds):
+            # parts tile the sketch: each runs to the line before the next
             end = bounds[k + 1] - 1 if k + 1 < len(bounds) else len(lines)
-            while end > start and not lines[end - 1].strip():
-                end -= 1
             title = lines[start - 1].strip()
             parts.append(dict(start=start, end=end, note=title if k else 'What it does, returns, changes and how it can exit.', calls=[]))
-        # parts must tile the sketch: let each part run to the line before the next
-        for k in range(len(parts) - 1):
-            parts[k]['end'] = parts[k + 1]['start'] - 1
-        parts[-1]['end'] = len(lines)
         sites = symbol.get('sites') or {}
         for call in calls:
             site = sites[call['site']]
@@ -1462,6 +1539,10 @@ def sketch_stops(skeleton, sections, root):
                           decorations=[{k: v for k, v in d.items() if v is not None} for d in decorations]))
         stops.append(dict(file=str(Path(skeleton['root']) / symbol['file']), start=symbol['lines'][0], end=symbol['lines'][1],
                           title='Source: ' + symbol['label'], note=f'The code the functional view of {symbol["label"]} describes.'))
+    for key in sections:
+        if key not in used:
+            warnings.append(f'section `## {key}` matches no entry, or more than one; head each section with its '
+                            f'id from the skeleton\'s `functional n1 …` lines ({", ".join(s["n"] for s in skeleton["symbols"])})')
     return stops, warnings
 
 
@@ -1499,8 +1580,10 @@ def functional_main(argv):
         print(f'\nwrite: {draft}  (one `## n1` section per symbol; format: references/functional.md)')
         print(f'show:  {shlex.quote(entry_path())} functional {entries} --sketch {shlex.quote(str(draft))}')
         return 0
-    sections = parse_sketch(args.sketch.read_text())
-    stops, warnings = sketch_stops(skeleton, sections, root)
+    warnings = []
+    sections = parse_sketch(args.sketch.read_text(), warnings)
+    stops, more = sketch_stops(skeleton, sections, root)
+    warnings += more
     for warning in warnings:
         print('warning: ' + warning, file=sys.stderr)
     if not stops:
@@ -1508,7 +1591,9 @@ def functional_main(argv):
     if args.dry_run:
         print(json.dumps(dict(stops=stops, warnings=warnings), indent=1))
         return 0
-    path = Path(tempfile.gettempdir()).resolve() / f'code-tour-{os.getuid()}' / 'functional' / 'tour.json'
+    # one tour file per entry list: an open tour's requests cite it, so another run must not replace it
+    path = Path(tempfile.gettempdir()).resolve() / f'code-tour-{os.getuid()}' / 'functional' / (
+        hashlib.sha1(' '.join(args.entries).encode()).hexdigest()[:12] + '.tour.json')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(stops))
     show = ['--file', str(path), '--project', str(root)]

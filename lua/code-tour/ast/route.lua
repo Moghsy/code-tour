@@ -761,6 +761,73 @@ local function prints_out(site)
   return library_call(site, prints) or (site.text or ""):match("^System%.out%.") or (site.text or ""):match("^System%.err%.")
 end
 
+-- A local whose every definition is a constructor call (`Box b = new Box()`): an object made
+-- here, so changing it changes nothing a caller can see.
+local function fresh(body, loc)
+  if #(loc.definitions or {}) == 0 then
+    return false
+  end
+  for _, d in ipairs(loc.definitions) do
+    local made = false
+    for _, sid in ipairs(d.sites or {}) do
+      local s = site_of(body, sid)
+      if s and s.kind == "new" and s.range and d.range and s.range.start[1] == d.range.start[1]
+          and s.range.start[2] == d.range.start[2] then
+        made = true
+      end
+    end
+    if not made then
+      return false
+    end
+  end
+  return true
+end
+
+-- The parameter index of a body's parameter called `name`, or nil.
+local function param_index(body, name)
+  for _, l in ipairs(body.locals or {}) do
+    if l.kind == "param" and l.name == name and type(l.param) == "number" then
+      return l.param
+    end
+  end
+end
+
+-- What an expression descriptor (a receiver or an argument) names, as the caller writes it:
+-- { path = "this.box", origin = "this" | "param" | "local" | "other", param = i }, false for an
+-- object made here (a change to it is not visible outside), nil when it cannot be named.
+local function path_of(body, d, depth)
+  depth = depth or 0
+  if not d or depth > 8 then
+    return nil
+  end
+  if d.k == "implicit" or d.k == "this" or d.k == "super" then
+    return { path = "this", origin = "this" }
+  elseif d.k == "id" then
+    local loc = d["local"] and not d.local_body and body.locals[d["local"]]
+    if loc then
+      if loc.kind == "param" then
+        return { path = d.name, origin = "param", param = loc.param }
+      elseif fresh(body, loc) then
+        return false
+      end
+      return { path = d.name, origin = "local" }
+    elseif d.local_body then
+      return { path = d.name, origin = "local" }
+    elseif d.name:match("^%u") then
+      return { path = d.name, origin = "other" } -- a type: a static member
+    end
+    return { path = "this." .. d.name, origin = "this" } -- a field named without `this`
+  elseif d.k == "field" then
+    local p = path_of(body, d.object, depth + 1)
+    if not p then
+      return p
+    end
+    return { path = p.path .. "." .. d.name, origin = p.origin, param = p.param }
+  elseif d.k == "new" then
+    return false
+  end
+end
+
 -- The names a body declares (parameters, locals, loop variables), with their kind.
 function R:declared(body)
   local out = {}
@@ -772,20 +839,44 @@ end
 
 -- A built-in mutator called on a field or a parameter changes state the caller can see
 -- (`lines.add(line)` on a field), though no assignment says so. Returns what it changes
--- ("this.lines", "items") or nil.
+-- ("this.lines", "items") or nil, and its origin (see path_of).
 function R:mutation(body, s, declared)
   local receiver, name = (s.text or ""):match("^([%w_.]+)%.([%w_]+)$")
   if not (receiver and s.unresolved == "builtin" and mutators[name]) then
     return nil
   end
+  if s.receiver and (s.receiver.k == "id" or s.receiver.k == "field" or s.receiver.k == "this") then
+    local p = path_of(body, s.receiver)
+    if not p or p.origin == "local" or p.origin == "other" or p.path == "this" then
+      return nil
+    end
+    return p.path, p
+  end
   declared = declared or self:declared(body)
   local head = receiver:match("^this%.(.+)$") or receiver
   local kind = declared[head]
   if kind == nil and not head:find(".", 1, true) then
-    return "this." .. head
+    return "this." .. head, { origin = "this" }
   elseif kind == "param" then
-    return head
+    return head, { origin = "param", param = param_index(body, head) }
   end
+end
+
+-- The caller's argument passed for a callee's parameter `p` (1-based), or nil when keyword or
+-- spread arguments make the position uncertain.
+local function argument(s, p, name)
+  local args = s.args or {}
+  for _, a in ipairs(args) do
+    if a.keyword == name and name then
+      return a
+    end
+  end
+  for i = 1, math.min(p, #args) do
+    if args[i].keyword or args[i].splat then
+      return nil
+    end
+  end
+  return args[p]
 end
 
 -- The effect set of a symbol (specs/behaviour-sketch.md §5.1): what `has_effect` answers yes or
@@ -793,31 +884,78 @@ end
 -- via = {{site, symbol}}, throws = n }. Unlike has_effect it looks at every call that runs in
 -- the method, failure paths included, because a reader wants every change a call can make.
 -- A callee's `this.x` is renamed to the receiver the caller used (`order.markPaid` writes
--- `order.paid`). Memoized, with the same cycle guard.
+-- `order.paid`, `this.box.reset` writes `this.box.size`), and a write to a callee's parameter
+-- to the argument the caller passed (`fill(mine)` writes `mine.size`). A change to an object
+-- the caller made itself (`new Box()`, held in a local) is not visible outside, so it is left
+-- out. Memoized; calls that cycle back are iterated until no set grows.
 function R:effects(id)
   self.memo.effects = self.memo.effects or {}
-  local memo = self.memo.effects
-  if memo[id] then
+  self.memo.effects_active = self.memo.effects_active or {}
+  local memo, active = self.memo.effects, self.memo.effects_active
+  if memo[id] and not active[id] then
+    return memo[id] -- complete, or settled by the pass that is iterating it
+  end
+  if active[id] then
+    self.memo.effects_cycle = true -- read before it is complete: the pass must be repeated
     return memo[id]
   end
-  local set = { fields = {}, sinks = {}, via = {}, throws = 0 }
-  memo[id] = set
+  local top = not self.memo.effects_pass
+  if top then
+    self.memo.effects_pass, self.memo.effects_cycle = {}, false
+  end
+  self:effects_compute(id)
+  if top then
+    local pass = self.memo.effects_pass
+    local function size()
+      local n = 0
+      for _, x in ipairs(pass) do
+        n = n + #memo[x].fields + #memo[x].sinks + #memo[x].via
+      end
+      return n
+    end
+    while self.memo.effects_cycle do
+      local before = size()
+      self.memo.effects_cycle = false
+      for _, x in ipairs(pass) do
+        self:effects_compute(x)
+      end
+      if size() == before then
+        break
+      end
+    end
+    self.memo.effects_pass = nil
+  end
+  return memo[id]
+end
+
+function R:effects_compute(id)
+  local memo, active = self.memo.effects, self.memo.effects_active
+  local set = memo[id]
+  if not set then
+    set = { fields = {}, sinks = {}, via = {}, throws = 0, origin = {}, _seen = {} }
+    memo[id] = set
+    table.insert(self.memo.effects_pass, id)
+  end
   local body, sym = self:body(id)
   if not body then
     return set
   end
-  local seen = {}
-  local function add(list, value)
+  active[id] = true
+  local seen = set._seen
+  local function add(list, value, origin)
     if not seen[list .. "\0" .. value] then
       seen[list .. "\0" .. value] = true
       table.insert(set[list], value)
+      if origin then
+        set.origin[value] = origin
+      end
     end
   end
   for _, w in ipairs(body.field_writes) do
     if w.object == "this" and sym.kind ~= "constructor" then
-      add("fields", "this." .. w.name)
+      add("fields", "this." .. w.name, { origin = "this" })
     elseif w.param then
-      add("fields", w.object .. "." .. w.name)
+      add("fields", w.object .. "." .. w.name, { origin = "param", param = param_index(body, w.object) })
     end
   end
   local backend = self:backend(sym)
@@ -826,9 +964,9 @@ function R:effects(id)
     if library_call(s, backend.sinks) or prints_out(s) then
       add("sinks", s.text)
     end
-    local changed = self:mutation(body, s, declared)
-    if changed and not (sym.kind == "constructor" and changed:match("^this%.")) then
-      add("fields", changed)
+    local changed, origin = self:mutation(body, s, declared)
+    if changed and not (sym.kind == "constructor" and origin and origin.origin == "this") then
+      add("fields", changed, origin)
     end
   end
   for _, s in ipairs(body.sites) do
@@ -836,14 +974,50 @@ function R:effects(id)
       for _, t in ipairs(s.targets or {}) do
         if t.symbol ~= id then
           local e = self:effects(t.symbol)
-          if #e.fields > 0 or #e.sinks > 0 then
-            local receiver = (s.text or ""):match("^(.+)%.[^.]+$")
-            for _, f in ipairs(e.fields) do
-              add("fields", receiver and receiver ~= "this" and (f:gsub("^this%.", receiver .. ".")) or f)
+          local tbody = self:body(t.symbol)
+          local receiver = s.kind ~= "new" and path_of(body, s.receiver)
+          if receiver == nil and s.kind ~= "new" then
+            local text = (s.text or ""):match("^(.+)%.[^.]+$")
+            receiver = text and { path = text, origin = "other" } or { path = "this", origin = "this" }
+          end
+          local reached = false
+          for _, f in ipairs(e.fields) do
+            local o = e.origin[f] or {}
+            local name, origin = f, o
+            if o.origin == "this" then
+              -- a constructor's writes to `this` initialise the object it makes
+              if s.kind == "new" or receiver == false then
+                name = nil
+              elseif receiver.path ~= "this" then
+                name, origin = (f:gsub("^this", receiver.path)), receiver
+              end
+            elseif o.origin == "param" and o.param then
+              local pname = tbody and (function()
+                for _, l in ipairs(tbody.locals or {}) do
+                  if l.kind == "param" and l.param == o.param then return l.name end
+                end
+              end)()
+              local a = pname and argument(s, o.param, pname)
+              local p = a and path_of(body, a)
+              if p == false then
+                name = nil
+              elseif p and pname and p.path ~= "this" then
+                name, origin = p.path .. f:sub(#pname + 1), p
+              elseif p and pname then
+                name, origin = "this" .. f:sub(#pname + 1), p
+              end
             end
-            for _, k in ipairs(e.sinks) do
-              add("sinks", k)
+            if name then
+              add("fields", name, origin)
+              reached = true
             end
+          end
+          for _, k in ipairs(e.sinks) do
+            add("sinks", k)
+            reached = true
+          end
+          if reached and not seen["via\0" .. s.id .. "\0" .. t.symbol] then
+            seen["via\0" .. s.id .. "\0" .. t.symbol] = true
             set.via[#set.via + 1] = { site = s.id, symbol = t.symbol }
           end
         end
@@ -851,6 +1025,7 @@ function R:effects(id)
     end
   end
   set.throws = body.metrics and body.metrics.throws or 0
+  active[id] = nil
   return set
 end
 

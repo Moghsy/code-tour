@@ -19,6 +19,17 @@ t.finish("ast sketch", function()
   eq(sketch.negate("count == 0"), "count != 0", "== becomes !=")
   eq(sketch.negate("a < b"), "a >= b", "< becomes >=")
   eq(sketch.negate("a && b"), "!(a && b)", "anything else is wrapped")
+  -- regressions: operators inside strings and arguments, ternaries, negated groups
+  eq(sketch.negate('s.equals("a == b")'), '!s.equals("a == b")', "an operator inside a string is not an operator")
+  eq(sketch.negate('m.get("<") > 3'), 'm.get("<") <= 3', "a comparison beside a string argument is inverted")
+  eq(sketch.negate("count == compute(1 == 1)"), "count != compute(1 == 1)", "only the top-level comparison is inverted")
+  eq(sketch.negate("s.length() > 2 ? a : b"), "!(s.length() > 2 ? a : b)", "a ternary is wrapped, not half inverted")
+  eq(sketch.negate("!(a == 1 || b == 2)"), "a == 1 || b == 2", "a negated group loses its !( )")
+  eq(sketch.negate("(a > b)"), "a <= b", "outer brackets are dropped")
+  eq(sketch.negate("o instanceof String"), "!(o instanceof String)", "instanceof is wrapped")
+  eq(sketch.negate("x % 2"), "!(x % 2)", "arithmetic is wrapped, never prefixed with a bare !")
+  eq({ sketch.negate("x is None"), sketch.negate("x is not None"), sketch.negate("not items") },
+    { "x is not None", "x is None", "items" }, "Python's is, is not and not")
 
   if not t.parser() then
     return
@@ -60,7 +71,7 @@ t.finish("ast sketch", function()
   eq(#s.sections, 4, "one section per top-level region")
   eq(#s.sections[1].exits, 2, "the guard region has two early exits")
   eq(s.sections[1].exits[1], { condition = "order.isPaid()", outcome = 'throw new IllegalStateException("already paid")',
-    assert = "!order.isPaid()" }, "an exit: its condition, its outcome and what passing it establishes")
+    assert = "!order.isPaid()", kind = "guard" }, "an exit: its condition, its outcome and what passing it establishes")
   eq(s.sections[1].exits[2].outcome, "return null", "a return outcome")
   eq(s.sites.s5.class, "phrase", "Order.total is a phrase: it loops")
   eq(s.sites.s11.class, "inline", "markPaid is inlined: one statement")
@@ -78,6 +89,116 @@ t.finish("ast sketch", function()
   check(text:find("functional n1 OrderService.checkout(Order)", 1, true), "the text names each symbol")
   check(text:find("exit    order.isPaid() → throw", 1, true), "the text lists exits")
   check(text:find("[effect]", 1, true), "the text marks calls with an effect")
+
+  -- regressions found by probing (a project of its own, so the fixture counts stay as they are)
+  local proot = t.project()
+  vim.fn.mkdir(proot .. "/src/main/java/shop/probe", "p")
+  vim.fn.writefile(vim.split([[
+package shop.probe;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class Probe {
+    private final List<String> names = new ArrayList<>();
+    private Box box = new Box();
+    private int count;
+
+    public void fill(Box target) {
+        target.size = 3;
+    }
+
+    public void caller(Box mine) {
+        fill(mine);
+        Box fresh = new Box();
+        fill(fresh);
+        fresh.reset();
+        this.box.reset();
+        box.inner.reset();
+        List<String> tmp = new ArrayList<>();
+        tmp.add("x");
+    }
+
+    public void ca() { cb(); }
+    public void cb() { ca(); cc(); }
+    public void cc() { count = 5; }
+
+    public String voids(int n) {
+        if (n < 0) {
+            return;
+        }
+        if (n == 0) {
+            count = 0;
+            return;
+        }
+        if (n > 9) {
+            return "big";
+        } else {
+            count = 2;
+        }
+        if (n == 5) {
+            throw new IllegalArgumentException(
+                "five");
+        }
+        return "other";
+    }
+}
+
+class Box {
+    int size;
+    Box inner;
+    Box(int s) { size = s; }
+    Box() { }
+    void reset() { size = 0; }
+}
+]], "\n"), proot .. "/src/main/java/shop/probe/Probe.java")
+  t.run({ "git", "add", "-A" }, proot)
+  local pidx = t.index(proot)
+  pidx:type("shop.probe.Probe")
+  local prt = require("code-tour.ast.route").new(pidx)
+  local Q = "java:shop.probe.Probe#"
+  eq(prt:effects(Q .. "cb()").fields, { "this.count" }, "cb reaches cc's write")
+  eq(prt:effects(Q .. "ca()").fields, { "this.count" },
+    "a cycle entered from its other end is iterated: ca reaches cc through cb")
+  eq(prt:effects(Q .. "caller(Box)").fields, { "mine.size", "this.box.size", "this.box.inner.size" },
+    "a parameter write is renamed to the argument, a field receiver keeps this., an object made here is left out")
+  local psk = assert(sketch.skeleton(pidx, { "shop.probe.Probe#caller", "shop.probe.Probe#voids", "shop.probe.Box#Box(int)" }))
+  local pc = psk.symbols[1]
+  local by_text = {}
+  for _, site in pairs(pc.sites) do
+    by_text[#by_text + 1] = site.text .. (site.effect and "!" or "")
+  end
+  table.sort(by_text)
+  eq(by_text, { "box.inner.reset!", "box.reset!", "fill", "fill!", "fresh.reset", "new ArrayList", "new Box", "tmp.add" },
+    "a call that changes only an object made here has no effect")
+  local pv = psk.symbols[2]
+  eq(pv.summary.returns, { '"big"', '"other"' }, "a bare return; adds no empty return value")
+  eq(pv.summary.throws, { 'new IllegalArgumentException("five")' }, "a throw across lines is joined without a space inside ( )")
+  local exits = {}
+  for _, sec in ipairs(pv.sections) do
+    for _, x in ipairs(sec.exits) do
+      exits[#exits + 1] = x.condition .. " → " .. x.outcome
+    end
+  end
+  eq(exits, { "n < 0 → return", "n == 0 → (after 1 step) return", 'n > 9 → return "big"',
+    'n == 5 → throw new IllegalArgumentException("five")' },
+    "an if whose arm does more before it returns is an exit too, as is an if with an else")
+  eq(#psk.symbols[3].summary.changes, 0, "a constructor changes nothing outside")
+  for _, sec in ipairs(psk.symbols[3].sections) do
+    eq(sec.changes, {}, "and none of its sections lists its writes to this as changes")
+  end
+  local more = assert(sketch.skeleton(idx, { "shop.route.Pipeline#pick", "shop.route.Pipeline#persist" }))
+  local cases = {}
+  for _, x in ipairs(more.symbols[1].sections[1].exits) do
+    cases[#cases + 1] = x.condition .. " → " .. x.outcome
+  end
+  eq(cases, { 'code == 0 → return "zero"', "code == 1 → return accept(normalize(value))", "otherwise → return reject(value)" },
+    "a switch has one exit per case (§3.3)")
+  local persist = more.symbols[2]
+  eq(persist.sites.s2.class, "unknown", "a call on an interface with no implementation is unknown, not library")
+  check(vim.tbl_contains(persist.sections[1].sites, "s2"), "and it is listed in its section")
+  eq(persist.summary.unknown, { "s2 store.save" }, "and the summary says its changes cannot be known")
+  check(sketch.text(more):find("unknown  s2 store.save", 1, true), "the text names it")
 
   -- §5.5 decorations: assertions at the end of their line, example values after a name
   require("tour").setup({ smooth_scroll = false, keys = false })

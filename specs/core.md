@@ -237,6 +237,7 @@ nvim --clean --headless -l tests/ast_extract.lua
 nvim --clean --headless -l tests/ast_resolve.lua
 nvim --clean --headless -l tests/ast_regions.lua
 nvim --clean --headless -l tests/ast_route.lua
+nvim --clean --headless -l tests/ast_sketch.lua
 nvim --clean --headless -l tests/ast_project.lua
 nvim --clean --headless -l tests/ast_fill.lua
 nvim --clean --headless -l tests/ast_stream.lua

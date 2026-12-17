@@ -60,6 +60,24 @@ local ok, result = pcall(function()
     -- the request is one JSON object: { entries, root?, detail?, through? }
     local req = vim.json.decode(opts.request)
     return require("code-tour.ast").outline(req.entries, req)
+  elseif cmd == "sketch" then
+    -- the functional view's skeleton (specs/behaviour-sketch.md §5.2): { entries, root? }
+    local req = vim.json.decode(opts.request)
+    local ast = require("code-tour.ast")
+    if not ast.options.enabled then
+      return { fallback = true, reason = "ast disabled" }
+    end
+    local idx = ast.cached_index({ root = req.root, cache_dir = req.cache_dir })
+    local sketch = require("code-tour.ast.sketch")
+    local sk, err = sketch.skeleton(idx, req.entries, { cwd = req.cwd,
+      options = { cutoffs = ast.options.cutoffs, main_cap = ast.options.main_cap } })
+    if not sk then
+      local reason = ast.fallback_reason(err, idx)
+      if reason then return { fallback = true, reason = reason, root = idx.root } end
+      error(err, 0)
+    end
+    sk.text = sketch.text(sk)
+    return sk
   elseif cmd == "knowledge" then
     local req = vim.json.decode(opts.request)
     if opts.input then

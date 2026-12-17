@@ -1,6 +1,6 @@
 ---
 name: code-tour
-description: Create interactive code tours in Neovim (AST-backed by default, built with `code-tour ast` from the project's symbol graph), answer code-tour editor requests, or use the code-tour knowledge commands to answer codebase questions when a repository has a .code-tour/ directory.
+description: Create interactive code tours in Neovim (AST-backed by default, built with `code-tour ast` from the project's symbol graph), show a functional view of methods (`/code-tour functional ENTRY`: a behaviour sketch of what the code achieves, beside its source), answer code-tour editor requests, or use the code-tour knowledge commands to answer codebase questions when a repository has a .code-tour/ directory.
 ---
 
 Use `python3 <skill-dir>/scripts/code-tour.py` for commands written as `code-tour` below. The outline prints fill commands that name this same script. The CLI sends the tour directly to Neovim. Leave source files untouched when presenting or replying to a tour.
@@ -15,6 +15,15 @@ Use `python3 <skill-dir>/scripts/code-tour.py` for commands written as `code-tou
 4. **Explain with that context.** Read the source and fill pending boxes in walk order, starting at the reader's position. Use the returned region IDs and fill commands. Stream the writes one snippet at a time: as soon as a snippet is written, send all of its boxes in one fill (`## overview`, `## r2`), then go on to the next, so the reader sees each snippet while the rest are written. Do not hold several snippets back for one large fill, and do not split a snippet across fills. The fill command names a Markdown file (`--markdown --file …/fills/T-n1.md`): write the sections there with your file tool, then run the command. Never pipe the boxes through a heredoc or stdin, which puts their whole text into the conversation. Write one Markdown section per box with a gist in the first paragraph and the explanation after it. See [AST fills, examples, and knowledge queries](references/ast-tours.md).
    When the user asks for an example, sample values or data flow, also draw the line values with `code-tour values` (see [examples](references/ast-tours.md#examples-and-line-values)). Prose alone does not satisfy such a request.
 5. Only if the CLI reports a fallback, write JSON stops and send them with `code-tour --file PATH`. Use that workflow (with `--review` for a diff) for a tour of specific ranges too. See [authored stop schemas, examples, and streaming](references/authored-tours.md).
+
+## Show a functional view
+
+When the user asks for `/code-tour functional ENTRY…` (or a functional view, a behaviour sketch, or what a method does without reading its code), show a behaviour sketch, not an AST tour:
+
+1. Run `code-tour functional ENTRY…` (entries as for `code-tour ast`). It prints the skeleton per symbol: sections (`r1 21-28 guard`), each early exit with the assertion passing it establishes, the calls to write as phrases, the simple calls to inline, the changes, and the summary's returns, changes and throws. It ends with the file to write and the show command. A fallback means no functional view: say so.
+2. Read the source, and the source of every phrase call, so that each phrase says what the call achieves.
+3. Write the sketch to the named file with your file tool: one `## n1` section per symbol, in the format of [functional views](references/functional.md). Mark a call as `[phrase](s5)`, an example value as `{= value}` right after its name, and an assertion as `{assert: claim}` at the end of its check line.
+4. Run the show command. It checks the sketch against the skeleton: fix every `warning:` (a phrase call left out, an exit without `→`, a change without `Effect:`) and run it again. The reader sees the sketch with a badge on each phrase, and the source after it.
 
 ## Review a diff
 

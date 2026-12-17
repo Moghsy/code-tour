@@ -927,6 +927,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 | --- | --- |
 | `tests/ast_extract.lua`, `tests/ast_resolve.lua` | Java declarations, lexical scopes, sites, statement trees and deterministic resolution |
 | `tests/ast_regions.lua`, `tests/ast_route.lua` | region boundaries and nesting, success paths, carriers, effects, hand-offs, ratings, detail budgets and dispatch |
+| `tests/ast_sketch.lua` | effect sets, the functional view's skeleton and its assertion and example decorations (specs/behaviour-sketch.md) |
 | `tests/ast_project.lua`, `tests/ast_render.lua`, `tests/ast_detail.lua` | projection, badges, note display, detail round-trips and reader position |
 | `tests/ast_stream.lua`, `tests/ast_fill.lua`, `tests/ast_expand.lua`, `tests/ast_live.lua` | partial and revised fills, lazy calls, stale-fill rejection, selection and live state |
 | `tests/ast_store.lua` | worktree and user stores, conflicts, versions, relocation, freshness, Q&A, concurrent fills, history and pruning |

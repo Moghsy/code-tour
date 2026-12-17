@@ -747,6 +747,113 @@ function R:site_effect(body, s)
   return false
 end
 
+-- Library calls that print: an effect a reader cares about, though not a sink of the main
+-- flow (printing does not end it).
+local prints = { "java.io.PrintStream#println", "java.io.PrintStream#print", "java.io.PrintStream#printf" }
+
+local mutators = {}
+for _, name in ipairs({ "add", "addAll", "put", "putAll", "remove", "removeAll", "clear", "set", "push",
+  "pop", "offer", "poll", "addFirst", "addLast", "removeIf", "replaceAll", "sort", "retainAll" }) do
+  mutators[name] = true
+end
+
+local function prints_out(site)
+  return library_call(site, prints) or (site.text or ""):match("^System%.out%.") or (site.text or ""):match("^System%.err%.")
+end
+
+-- The names a body declares (parameters, locals, loop variables), with their kind.
+function R:declared(body)
+  local out = {}
+  for _, l in ipairs(body.locals or {}) do
+    out[l.name] = l.kind
+  end
+  return out
+end
+
+-- A built-in mutator called on a field or a parameter changes state the caller can see
+-- (`lines.add(line)` on a field), though no assignment says so. Returns what it changes
+-- ("this.lines", "items") or nil.
+function R:mutation(body, s, declared)
+  local receiver, name = (s.text or ""):match("^([%w_.]+)%.([%w_]+)$")
+  if not (receiver and s.unresolved == "builtin" and mutators[name]) then
+    return nil
+  end
+  declared = declared or self:declared(body)
+  local head = receiver:match("^this%.(.+)$") or receiver
+  local kind = declared[head]
+  if kind == nil and not head:find(".", 1, true) then
+    return "this." .. head
+  elseif kind == "param" then
+    return head
+  end
+end
+
+-- The effect set of a symbol (specs/behaviour-sketch.md §5.1): what `has_effect` answers yes or
+-- no to, spelled out. { fields = {"this.paid", "order.status"}, sinks = {"http.send"},
+-- via = {{site, symbol}}, throws = n }. Unlike has_effect it looks at every call that runs in
+-- the method, failure paths included, because a reader wants every change a call can make.
+-- A callee's `this.x` is renamed to the receiver the caller used (`order.markPaid` writes
+-- `order.paid`). Memoized, with the same cycle guard.
+function R:effects(id)
+  self.memo.effects = self.memo.effects or {}
+  local memo = self.memo.effects
+  if memo[id] then
+    return memo[id]
+  end
+  local set = { fields = {}, sinks = {}, via = {}, throws = 0 }
+  memo[id] = set
+  local body, sym = self:body(id)
+  if not body then
+    return set
+  end
+  local seen = {}
+  local function add(list, value)
+    if not seen[list .. "\0" .. value] then
+      seen[list .. "\0" .. value] = true
+      table.insert(set[list], value)
+    end
+  end
+  for _, w in ipairs(body.field_writes) do
+    if w.object == "this" and sym.kind ~= "constructor" then
+      add("fields", "this." .. w.name)
+    elseif w.param then
+      add("fields", w.object .. "." .. w.name)
+    end
+  end
+  local backend = self:backend(sym)
+  local declared = self:declared(body)
+  for _, s in ipairs(body.sites) do
+    if library_call(s, backend.sinks) or prints_out(s) then
+      add("sinks", s.text)
+    end
+    local changed = self:mutation(body, s, declared)
+    if changed and not (sym.kind == "constructor" and changed:match("^this%.")) then
+      add("fields", changed)
+    end
+  end
+  for _, s in ipairs(body.sites) do
+    if not stored(s) and not s.jump then
+      for _, t in ipairs(s.targets or {}) do
+        if t.symbol ~= id then
+          local e = self:effects(t.symbol)
+          if #e.fields > 0 or #e.sinks > 0 then
+            local receiver = (s.text or ""):match("^(.+)%.[^.]+$")
+            for _, f in ipairs(e.fields) do
+              add("fields", receiver and receiver ~= "this" and (f:gsub("^this%.", receiver .. ".")) or f)
+            end
+            for _, k in ipairs(e.sinks) do
+              add("sinks", k)
+            end
+            set.via[#set.via + 1] = { site = s.id, symbol = t.symbol }
+          end
+        end
+      end
+    end
+  end
+  set.throws = body.metrics and body.metrics.throws or 0
+  return set
+end
+
 -- Trivial targets (§8.2) ---------------------------------------------------------------
 
 local function catches(stmts)

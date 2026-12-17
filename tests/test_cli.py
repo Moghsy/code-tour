@@ -1237,5 +1237,74 @@ class AstTourTests(unittest.TestCase):
         self.assertEqual(cli.rpc(self.address, notes), {email: explanation, sms: 'detail'})
 
 
+class FunctionalViewTests(unittest.TestCase):
+    """specs/behaviour-sketch.md: the sketch markup, its checks against the skeleton, and the stops."""
+
+    symbol = {
+        'n': 'n1', 'symbol': 'java:a.A#f(int)', 'label': 'A.f(int)', 'file': 'src/A.java', 'lines': [3, 9],
+        'summary': {'returns': ['0', 'x + 1'], 'changes': ['this.count'], 'throws': []},
+        'sections': [{'id': 'r1', 'lines': [3, 5], 'exits': [{'condition': 'x < 0', 'outcome': 'return 0', 'assert': 'x >= 0'}],
+                      'sites': [], 'changes': []},
+                     {'id': 'r2', 'lines': [6, 9], 'exits': [], 'sites': ['s1', 's2'], 'changes': ['s1']}],
+        'sites': {'s1': {'id': 's1', 'text': 'bump', 'class': 'phrase', 'effect': True, 'label': 'A.bump()',
+                         'targets': [{'symbol': 'java:a.A#bump()', 'file': 'src/A.java', 'lines': [11, 13]}]},
+                  's2': {'id': 's2', 'text': 'b.g', 'class': 'phrase', 'label': 'B.g() | C.g()',
+                         'targets': [{'symbol': 'java:a.B#g()', 'file': 'src/B.java', 'lines': [2, 4]},
+                                     {'symbol': 'java:a.C#g()', 'file': 'src/C.java', 'lines': [2, 4]}]}},
+    }
+
+    def test_markup_becomes_text_badges_and_decorations(self):
+        lines = ['f(x): count a call and add one',
+                 'Refuse negatives',
+                 '    x {= 4} is negative → return 0   {assert: x ≥ 0}',
+                 'Count and add',
+                 '    Effect: [count the call](s1)',
+                 '    return [the next value](s2) {= 5}']
+        out, calls, decorations, warnings = cli.render_sketch(lines, self.symbol)
+        self.assertEqual(out[2], '    x is negative → return 0')
+        self.assertEqual(out[4], '    Effect: count the call')
+        self.assertEqual(out[5], '    return the next value')
+        self.assertEqual(calls[0], dict(line=5, start_col=12, end_col=26, symbol='count the call', site='s1'))
+        self.assertEqual(decorations, [
+            dict(kind='example', line=3, col=5, text='4'),
+            dict(kind='assert', line=3, text='x ≥ 0'),
+            dict(kind='example', line=6, col=None, text='5'),
+        ])
+        self.assertEqual(warnings, [])
+
+    def test_checks_name_what_the_sketch_leaves_out(self):
+        lines = ['f(x): add one', 'Add', '    [count the call](s1)', '    [nothing](s9)']
+        _, _, _, warnings = cli.render_sketch(lines, self.symbol)
+        text = '\n'.join(warnings)
+        self.assertIn('links to s9, which is not a call', text)
+        self.assertIn('s2 b.g → B.g() | C.g() has no phrase', text)
+        self.assertIn('1 early exits in the code but 0', text)
+        self.assertIn('line 3 calls code with an effect; start it with `Effect:`', text)
+        self.assertIn('changes this.count but no step starts with `Effect:`', text)
+
+    def test_stops_put_the_sketch_before_its_source(self):
+        with tempfile.TemporaryDirectory() as root:
+            sections = cli.parse_sketch('# title\n## n1\n\nf(x): add one\n    Returns x + 1\n'
+                                        'Refuse negatives\n    x < 0 → return 0\n'
+                                        'Count\n    Effect: [count](s1)\n    [next](s2)\n\n')
+            stops, warnings = cli.sketch_stops(dict(root=root, symbols=[self.symbol]), sections, root)
+            self.assertEqual(warnings, [])
+            sketch, source = stops
+            self.assertEqual(Path(sketch['file']), Path(root) / '.code-tour' / 'sketches' / 'A.f-int.txt')
+            self.assertEqual(Path(sketch['file']).read_text().splitlines()[0], 'f(x): add one')
+            self.assertEqual([(p['start'], p['end']) for p in sketch['parts']], [(1, 2), (3, 4), (5, 7)])
+            calls = sketch['parts'][2]['calls']
+            self.assertEqual([c['title'] for c in calls], ['A.bump()', 'B.g()'])
+            self.assertIn('It may also run C.g().', calls[1]['note'])
+            self.assertEqual(calls[0]['callsite'], dict(start=6, end=6, symbol='count', start_col=12, end_col=17))
+            self.assertEqual((source['file'], source['start'], source['end']), (str(Path(root) / 'src/A.java'), 3, 9))
+
+    def test_a_missing_section_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            stops, warnings = cli.sketch_stops(dict(root=root, symbols=[self.symbol]), {'n2': ['x']}, root)
+            self.assertEqual(stops, [])
+            self.assertIn('no `## n1` section', warnings[0])
+
+
 if __name__ == '__main__':
     unittest.main()
